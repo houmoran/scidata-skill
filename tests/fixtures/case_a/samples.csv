@@ -1,0 +1,19 @@
+site_id,sample_code,collection_date,analyte_code,concentration,unit,ph_value,replicate,note
+S01,AB-1001,2024-03-01,NO3,12.4,mg/L,7.2,1,ok
+S01,ab-1001,2024-03-01,NO3,12.4,mg/L,7.2,1,second entry from the field sheet
+S01,AB-1001 ,2024-03-01,NO3,12.4,mg/L,7.2,1,
+S02,AB-1002,2024-03-02,NO3,-999,mg/L,7.9,1,sentinel written by the logger
+S02,AB-1002,2024-03-02,NO3,,mg/L,,1,blank cell
+S03,AB-1003,2024-03-03,NO3,<0.05,mg/L,6.8,1,below detection
+S04,AB-1004,2024-03-04,NO3,15.1,mg/L,7.4,1,ok
+S05,AB-1005,2024-03-05,NO3,18.9,mg/L,7.1,1,ok
+S06,AB-1006,2024-03-06,NO3,14.2,mg/L,8.0,1,ok
+S07,AB-1007,2024-03-07,NO3,16.7,mg/L,6.5,1,ok
+S08,AB-1008,2024-03-08,NO3,21.3,mg/L,7.6,1,ok
+S09,AB-1009,2024-03-09,NO3,13.8,mg/L,7.3,1,ok
+S10,AB-1010,2024-03-10,NO3,17.5,mg/L,7.0,1,ok
+S11,AB-1011,2024-03-11,NO3,19.2,mg/L,7.8,1,ok
+S12,AB-1012,2024-03-12,NO3,11.6,mg/L,6.9,1,ok
+S13,AB-1013,2024-03-13,NO3,245.0,mg/L,7.2,1,possible transcription error
+S14,AB-1014,2024-03-14,NO3,16.1,mg/L,7.5,1,ok
+S15,AB-1015,2024-03-15,NO3,14.9,mg/L,7.1,1,ok
