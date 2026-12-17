@@ -1,0 +1,21 @@
+{
+ "case_id": "fixture-case-a-cleaning",
+ "title": "Field export reconciliation and nitrate comparison",
+ "output_contract": {
+  "required_fields": [
+   "case_id",
+   "status",
+   "main_result",
+   "sources",
+   "evidence",
+   "change_log",
+   "uncertainty",
+   "fault_diagnosis",
+   "provenance"
+  ]
+ },
+ "key_fields": [
+  "sample_code",
+  "collection_date"
+ ]
+}
