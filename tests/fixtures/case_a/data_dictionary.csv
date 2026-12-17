@@ -1,0 +1,10 @@
+field,description,unit,valid_min,valid_max,role
+site_id,Monitoring site identifier,,,,"key"
+sample_code,Sample identifier as written on the chain-of-custody form,,,,"key"
+collection_date,Date the sample was collected (ISO 8601),,,,"covariate"
+analyte_code,Analyte measured,,,,"covariate"
+concentration,Nitrate concentration in the filtered sample,mg/L,0.05,50,"measure"
+unit,Unit the concentration is recorded in,,,,
+ph_value,pH of the sample at collection,pH,0,14,"measure"
+replicate,Replicate index for the same sample,,1,9,"covariate"
+note,Free-text field-sheet remark,,,,
