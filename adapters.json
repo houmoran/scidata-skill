@@ -1,0 +1,92 @@
+{
+ "challenge-c0e1e220": {
+  "inject_contract": [
+   "case_id",
+   "status",
+   "main_result",
+   "sources",
+   "evidence",
+   "uncertainty",
+   "provenance",
+   "statistics"
+  ],
+  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_b/case.json",
+  "entry": [
+   "python",
+   "scripts/run.py",
+   "--case",
+   "{case}",
+   "--out",
+   "{out}"
+  ],
+  "timeout": 900
+ },
+ "challenge-a0e888fa": {
+  "inject_contract": [
+   "case_id",
+   "status",
+   "main_result",
+   "sources",
+   "evidence",
+   "change_log",
+   "uncertainty",
+   "provenance",
+   "fault_diagnosis"
+  ],
+  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_a/case.json",
+  "entry": [
+   "python",
+   "scripts/run.py",
+   "--case",
+   "{case}",
+   "--out",
+   "{out}"
+  ],
+  "timeout": 900
+ },
+ "agent-6aefb2fd": {
+  "inject_contract": [
+   "case_id",
+   "status",
+   "main_result",
+   "sources",
+   "evidence",
+   "change_log",
+   "uncertainty",
+   "provenance",
+   "contract_coverage"
+  ],
+  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_c/case.json",
+  "entry": [
+   "python",
+   "scripts/run.py",
+   "--case",
+   "{case}",
+   "--out",
+   "{out}"
+  ],
+  "timeout": 900
+ },
+ "challenge-9562cc8d": {
+  "inject_contract": [
+   "case_id",
+   "status",
+   "main_result",
+   "sources",
+   "figures",
+   "rendering",
+   "uncertainty",
+   "provenance"
+  ],
+  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_b/case.json",
+  "entry": [
+   "python",
+   "scripts/run.py",
+   "--case",
+   "{case}",
+   "--out",
+   "{out}"
+  ],
+  "timeout": 900
+ }
+}
