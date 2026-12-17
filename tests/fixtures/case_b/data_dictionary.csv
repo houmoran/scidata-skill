@@ -1,0 +1,10 @@
+field,description,unit,valid_min,valid_max,role
+group_id,Assigned analysis group,,,,"covariate"
+subject_id,De-identified subject identifier,,,,"key"
+visit,Visit number,,1,1,"covariate"
+arm,Treatment arm as randomised,,,,"covariate"
+biomarker,Serum biomarker concentration,ng/mL,0,500,"measure"
+biomarker_unit,Unit the biomarker is recorded in,,,,
+age_years,Age at enrolment, years,18,90,"covariate"
+sex,Sex as recorded,,,,"covariate"
+response,Binary response assessment,,,,"outcome"
