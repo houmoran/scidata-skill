@@ -23,6 +23,33 @@ RUN = os.path.join(ROOT, "scripts", "run.py")
 
 RESULTS = []
 
+#: The GB18030 fixture is stored as base64 because the submission package must contain
+#: only valid UTF-8 text, while the fault it reproduces is *non-UTF-8 bytes*.  Storing
+#: the raw file would put a non-UTF-8 file in the package; generating it here from the
+#: base64 blob keeps both the fault and the UTF-8 rule intact.
+_GB18030_B64 = os.path.join(FIXTURES, "case_c", "measurements.gb18030.b64")
+_GB18030_CSV = os.path.join(FIXTURES, "case_c", "measurements.csv")
+
+
+def ensure_fixture_c():
+    """Materialise the deliberately mis-encoded CSV from its base64 source."""
+    import base64
+
+    if os.path.exists(_GB18030_CSV):
+        return
+    with open(_GB18030_B64, encoding="utf-8") as fh:
+        data = base64.b64decode("".join(fh.read().split()))
+    with open(_GB18030_CSV, "wb") as fh:
+        fh.write(data)
+
+
+def teardown_fixture_c():
+    """Remove the generated binary so the package stays text-only after a run."""
+    try:
+        os.remove(_GB18030_CSV)
+    except OSError:
+        pass
+
 
 def check(name, fn):
     try:
@@ -58,6 +85,7 @@ def _fresh(name):
 
 
 def main():
+    ensure_fixture_c()
     outs = {}
 
     # ---------------- case A: cleaning ----------------
@@ -464,6 +492,8 @@ def main():
 
     for path in (out_a, out_b, out_c):
         shutil.rmtree(path, ignore_errors=True)
+
+    teardown_fixture_c()
 
     passed = sum(1 for _n, ok, _d in RESULTS if ok)
     total = len(RESULTS)
