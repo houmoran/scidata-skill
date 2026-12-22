@@ -226,14 +226,29 @@ separator, so it is reported as unparseable rather than guessed.
 
 Each dimension has one canonical unit (concentration → `mg/L`, mass → `g`,
 length → `m`, time → `s`, temperature → `°C`, ratio → `%`). Conversion records
-`factor` **and** `inverse_factor`, so the transform is exactly invertible.
+`factor` **and** `inverse_factor` for every unit spelling, so the transform is
+exactly invertible.
 
-### R5.4 A unit column's own values are read
+### R5.4 A per-row unit column is converted row by row, and the label follows the value
 
-If the table has a `unit`/`units`/`单位` column, its distinct values are read and
-the most frequent recognised unit is attached to each measurement column. A field
-that takes more than one unit value is recorded as an uncertainty, because a
-per-row conversion was not applied.
+If the table has a `unit`/`units`/`单位` column whose values vary (`mg/L` here,
+`μg/mL` there, `g/L` elsewhere):
+
+* each value is converted with **its own row's** factor to the canonical unit —
+  never with one unit chosen for the whole column;
+* `factors` and `inverse_factors` are recorded per unit spelling, and `row_units`
+  keeps the original unit of every row, so a converted value can be taken back to
+  the number the source reported;
+* the unit column is rewritten to the canonical unit for the converted rows: a
+  converted number still labelled with its old unit (`5.4 ng/mL` after converting
+  to mg/L) would be misread by the next reader;
+* a column that is recorded consistently in one unit keeps its own unit — renaming
+  it would move every value while changing no conclusion.
+
+**Order matters.** Conversion runs *before* profiling and outlier detection: the
+dictionary's physical bounds are stated in the canonical unit, so comparing an
+unconverted `μg/L` value with a `mg/L` bound would flag real observations and miss
+real outliers.
 
 ### R5.5 An unconvertible unit is refused, not guessed
 
