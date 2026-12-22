@@ -43,6 +43,7 @@
  ],
  "conditions": {
   "baseline": "naive treatment: drop rows with any blank cell, delete only byte-identical rows, no dictionary, report transcribed by hand",
+  "strong_baseline": "competent generic analyst with pandas defaults: median-fill numeric holes, drop_duplicates, dictionary valid range as a filter, IQR outliers, one Welch t-test per field; no domain rules",
   "skill": "scripts/run.py, the submitted Skill"
  },
  "fixtures": [
@@ -58,57 +59,74 @@
    ],
    "in_scope": 6,
    "baseline_passed": 0,
+   "strong_passed": 1,
+   "strong_available": true,
    "skill_passed": 6,
    "n_behaviours": 6,
    "exit_code": 0,
+   "elapsed_s": {
+    "naive": 0.002,
+    "strong": 0.4976,
+    "skill": 0.4074
+   },
    "detail": {
     "missing_kinds_separated": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "below_lod_not_zeroed": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "duplicates_by_key_not_by_row": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "physical_bounds_used": {
      "baseline": false,
+     "strong": true,
      "skill": true,
      "in_scope": true
     },
     "unit_conversion_reversible": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "report_matches_table": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "contract_read_from_case": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "assumptions_checked": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "effect_size_with_interval": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "multiplicity_corrected": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     }
@@ -125,57 +143,74 @@
    ],
    "in_scope": 5,
    "baseline_passed": 0,
+   "strong_passed": 0,
+   "strong_available": true,
    "skill_passed": 5,
    "n_behaviours": 5,
    "exit_code": 0,
+   "elapsed_s": {
+    "naive": 0.0014,
+    "strong": 0.0108,
+    "skill": 0.4123
+   },
    "detail": {
     "missing_kinds_separated": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "below_lod_not_zeroed": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "duplicates_by_key_not_by_row": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "physical_bounds_used": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "unit_conversion_reversible": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "report_matches_table": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "contract_read_from_case": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "assumptions_checked": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "effect_size_with_interval": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "multiplicity_corrected": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     }
@@ -192,58 +227,160 @@
    ],
    "in_scope": 5,
    "baseline_passed": 0,
+   "strong_passed": 1,
+   "strong_available": true,
    "skill_passed": 5,
    "n_behaviours": 5,
    "exit_code": 0,
+   "elapsed_s": {
+    "naive": 0.0025,
+    "strong": 0.005,
+    "skill": 0.3918
+   },
    "detail": {
     "missing_kinds_separated": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "below_lod_not_zeroed": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "duplicates_by_key_not_by_row": {
      "baseline": false,
+     "strong": true,
      "skill": true,
      "in_scope": true
     },
     "physical_bounds_used": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "unit_conversion_reversible": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "report_matches_table": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "contract_read_from_case": {
      "baseline": false,
+     "strong": false,
      "skill": true,
      "in_scope": true
     },
     "assumptions_checked": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "effect_size_with_interval": {
      "baseline": false,
+     "strong": false,
      "skill": false,
      "in_scope": false
     },
     "multiplicity_corrected": {
      "baseline": false,
+     "strong": false,
      "skill": false,
+     "in_scope": false
+    }
+   }
+  },
+  {
+   "fixture": "case_d",
+   "scope": [
+    "below_lod_not_zeroed",
+    "contract_read_from_case",
+    "missing_kinds_separated",
+    "physical_bounds_used",
+    "report_matches_table",
+    "unit_conversion_reversible"
+   ],
+   "in_scope": 6,
+   "baseline_passed": 0,
+   "strong_passed": 1,
+   "strong_available": true,
+   "skill_passed": 6,
+   "n_behaviours": 6,
+   "exit_code": 0,
+   "elapsed_s": {
+    "naive": 0.0015,
+    "strong": 0.0083,
+    "skill": 0.3971
+   },
+   "detail": {
+    "missing_kinds_separated": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": true
+    },
+    "below_lod_not_zeroed": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": true
+    },
+    "duplicates_by_key_not_by_row": {
+     "baseline": false,
+     "strong": false,
+     "skill": false,
+     "in_scope": false
+    },
+    "physical_bounds_used": {
+     "baseline": false,
+     "strong": true,
+     "skill": true,
+     "in_scope": true
+    },
+    "unit_conversion_reversible": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": true
+    },
+    "report_matches_table": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": true
+    },
+    "contract_read_from_case": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": true
+    },
+    "assumptions_checked": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": false
+    },
+    "effect_size_with_interval": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
+     "in_scope": false
+    },
+    "multiplicity_corrected": {
+     "baseline": false,
+     "strong": false,
+     "skill": true,
      "in_scope": false
     }
    }
@@ -251,13 +388,36 @@
  ],
  "totals": {
   "baseline_passed": 0,
-  "skill_passed": 16,
-  "possible": 16
+  "strong_passed": 3,
+  "skill_passed": 22,
+  "possible": 22,
+  "elapsed_s_total": {
+   "naive": 0.007,
+   "strong": 0.522,
+   "skill": 1.609
+  }
+ },
+ "efficiency": {
+  "wall_clock_s": {
+   "note": "wall-clock seconds for each condition on the same fixtures in the same process; the Skill is a subprocess so its time includes interpreter start-up, which is the honest number",
+   "totals": {
+    "naive": 0.007,
+    "strong": 0.522,
+    "skill": 1.609
+   }
+  },
+  "manual_review_items": {
+   "note": "in-scope behaviours the artifact leaves unresolved, i.e. the checks a human reviewer would still have to do by hand. A lower number is a real efficiency gain: the Skill closes them itself and records the evidence.",
+   "naive": 22,
+   "strong": 19,
+   "skill": 0
+  }
  },
  "reproduce": "python benchmark/compare.py --json benchmark/results.json",
  "honest_limits": [
   "This is a checklist of cleaning behaviours, not a scoring model. The organiser's verifier and whiteboard are hidden and are not reproduced here.",
-  "Both conditions run on the fixtures in tests/fixtures, which are written by the Skill's author. They contain the fault families the challenge names, but they are not the organiser's fixed cases.",
-  "A behaviour marked true means the artifact carried the evidence for it; it does not mean the organiser will award the corresponding point."
+  "All conditions run on the fixtures in tests/fixtures, which are written by the Skill's author. They contain the fault families the challenge names, but they are not the organiser's fixed cases.",
+  "A behaviour marked true means the artifact carried the evidence for it; it does not mean the organiser will award the corresponding point.",
+  "The strong baseline is a pandas-default generic flow, not a strawman; it is measured on the same 10 behaviours with the same checker. It has no knowledge of the Skill's domain rules and no pandas/scipy install guarantee on another machine (it is skipped when pandas is absent)."
  ]
 }
