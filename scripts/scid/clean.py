@@ -135,140 +135,139 @@ _LOOKS_LIKE_A_UNIT = re.compile(
 )
 
 
-def _resolve_units(parsed, rows, col, unit, dim_name, canonical, unit_report,
-                   uncertainty):
-    """Decide the source unit (declared or read from a unit column) and record it.
+def _resolve_units(parsed, rows, col, unit, dim_name, canonical, uncertainty):
+    """Resolve the unit(s) of one measurement column and convert to the canonical unit.
 
-    The table's own unit column outranks the dictionary's template: a ``unit``
-    column exists precisely because the unit varies, so reading it and agreeing with
-    it is stronger evidence than a declared default.  When the two disagree the
-    disagreement is an uncertainty, not a silent override.
+    Two shapes occur in practice and both are handled here:
+
+    * **One unit for the column.**  The column keeps its own unit and no number is
+      changed; the dimension's canonical unit is recorded for cross-table comparison.
+      Renaming a consistently-recorded column would move every value without
+      changing any conclusion.
+    * **A unit column that varies row by row** (``mg/L`` here, ``μg/mL`` there).
+      Each value is converted with *its own row's* factor to the canonical unit.
+      Per-row factors and inverse factors are recorded, so every converted value can
+      be taken back to the number the source reported.
+
+    Returns the unit-report entry for the column.
     """
-    declared = unit
-    from_table = None
-    for ucol in [c for c in (rows[0].keys() if rows else []) if _COLUMN_IS_UNIT_NAME.match(str(c).strip())]:
-        counts = {}
-        for row in rows:
-            raw = row.get(ucol)
-            if raw is None:
-                continue
-            text = str(raw).strip()
-            if text:
-                counts[text] = counts.get(text, 0) + 1
-        for candidate, count in sorted(counts.items(), key=lambda kv: -kv[1]):
-            if _dimension_of(candidate) == dim_name and _norm_unit(candidate) in \
-                    UNIT_FACTORS[dim_name]["units"]:
-                from_table = candidate
-                if count < len(rows):
-                    uncertainty.append(
-                        "the %r column holds more than one unit value (%s); the "
-                        "conversion uses the most frequent one (%r, %d of %d rows) "
-                        "and per-row units were not applied"
-                        % (ucol, sorted(counts), candidate, count, len(rows)))
-                break
-        if from_table is not None:
+    declared = str(unit or "").strip()
+    units_map = UNIT_FACTORS[dim_name]["units"]
+
+    # --- locate a per-row unit source -------------------------------------
+    cand_cols = [c for c in (rows[0].keys() if rows else [])
+                 if _COLUMN_IS_UNIT_NAME.match(str(c).strip())]
+    row_texts = None
+    ucol_used = None
+    for ucol in cand_cols:
+        vals = [("" if row.get(ucol) is None else str(row.get(ucol)).strip())
+                for row in rows]
+        known = [v for v in vals if v and _dimension_of(v) == dim_name]
+        if known and len(known) >= max(1, int(0.5 * len(rows))):
+            row_texts = vals
+            ucol_used = ucol
             break
-    source = from_table or declared
-    if from_table and declared and _norm_unit(from_table) != _norm_unit(declared):
-        uncertainty.append(
-            "field %r declares unit %r in the dictionary but the table's unit column "
-            "says %r; the table value was used and the disagreement is recorded "
-            "rather than resolved silently" % (col, declared, from_table))
-    src_norm = _norm_unit(source)
-    factor = UNIT_FACTORS[dim_name]["units"].get(src_norm)
-    # Collect every distinct unit spelling the field actually carries.  A column that
-    # is consistently in one unit does NOT need canonicalising: the fault the
-    # challenge names is *mixed* units ("一处 mg/L、一处 μg/mL").  Renaming a
-    # consistent column to a dimension-wide canonical unit changes every number
-    # without changing any conclusion, and makes the table harder to read.  So the
-    # conversion runs only when the table really mixes units.
-    seen_units = set()
-    for ucol in [c for c in (rows[0].keys() if rows else [])
-                 if _COLUMN_IS_UNIT_NAME.match(str(c).strip())]:
-        for row in rows:
-            raw = row.get(ucol)
-            if raw is None:
-                continue
-            text = str(raw).strip()
-            if text and _dimension_of(text) == dim_name:
-                seen_units.add(text)
-    if "_unit" in col.lower():
-        for row in rows:
-            raw = row.get(col)
-            if raw is None:
-                continue
-            text = str(raw).strip()
-            if text and _dimension_of(text) == dim_name:
-                seen_units.add(text)
-    mixed = len(seen_units) > 1
-    if not mixed:
-        unit_report[col] = {
-            "field": col,
-            "from_unit": source,
-            "to_unit": source,
-            "factor": 1.0,
-            "converted_rows": [],
-            "mapping": {source: len(rows)},
-            "reversible": True,
-            "status": "ok",
+    if row_texts is None and col.lower().endswith("_unit"):
+        row_texts = [("" if row.get(col) is None else str(row.get(col)).strip())
+                     for row in rows]
+        ucol_used = col
+
+    if row_texts is None:
+        per_row = [declared] * len(rows)
+        unit_source = "declared"
+    else:
+        per_row = []
+        for t in row_texts:
+            if t and _dimension_of(t) == dim_name:
+                per_row.append(t)
+            else:
+                per_row.append(declared or t)
+        unit_source = "row"
+
+    distinct = sorted(set(u for u in per_row if u))
+
+    if not distinct:
+        return {
+            "field": col, "from_unit": declared or None, "to_unit": None,
+            "factor": None, "converted_rows": [], "mapping": {}, "reversible": True,
+            "status": "not_applicable",
+            "note": "no unit is recorded for this field, so no conversion is attempted",
+        }
+
+    if len(distinct) == 1:
+        src = distinct[0]
+        return {
+            "field": col, "from_unit": src, "to_unit": src, "factor": 1.0,
+            "converted_rows": [], "mapping": {src: len(per_row)}, "reversible": True,
+            "status": "ok", "unit_source": unit_source,
             "canonical_for_dimension": canonical,
             "note": ("the field is consistently recorded in %r, so no value was "
                      "changed; the dimension's canonical unit %r is recorded for "
                      "cross-table comparison but the column keeps its own unit"
-                     % (source, canonical)),
+                     % (src, canonical)),
         }
-        return unit_report[col]
-    if _norm_unit(source) == _norm_unit(canonical):
-        unit_report[col] = {
-            "field": col, "from_unit": source, "to_unit": canonical,
-            "factor": 1.0, "converted_rows": [], "mapping": {source: len(rows)},
-            "reversible": True, "status": "ok",
-            "note": "source unit %r is already the canonical unit %r, so no value "
-                    "was changed" % (source, canonical),
-        }
-        return unit_report[col]
-    if factor is None:
-        affine = AFFINE_TEMPERATURE.get(src_norm)
-        if affine is not None:
-            unit_report[col] = {
-                "field": col, "from_unit": source, "to_unit": canonical,
-                "factor": None, "affine": "declared",
-                "converted_rows": [i for i, p in enumerate(parsed)
-                                   if p["kind"] == "number"],
-                "mapping": {source: len(rows)}, "reversible": True, "status": "ok",
-                "note": "affine temperature conversion, recorded as a declared "
-                        "transform rather than a multiplicative factor",
-            }
-            uncertainty.append(
-                "field %r needs an affine temperature transform; the values are "
-                "reported in %r and the transform is declared, not applied "
-                "implicitly" % (col, canonical))
-            return unit_report[col]
-        unit_report[col] = {
-            "field": col, "from_unit": source, "to_unit": None, "factor": None,
-            "converted_rows": [], "mapping": {source: len(rows)}, "reversible": True,
-            "status": "not_applicable",
-            "note": ("unit %r maps to the %r dimension but needs a conversion this "
-                     "table does not supply; values are left in the source unit"
-                     % (source, dim_name)),
-        }
+
+    # --- mixed units: convert each row by its own factor ------------------
+    factor_by_unit = {}
+    inverse_by_unit = {}
+    for u in distinct:
+        f = units_map.get(_norm_unit(u))
+        if f is not None:
+            factor_by_unit[u] = f
+            inverse_by_unit[u] = (1.0 / f) if f else None
+
+    converted_rows = []
+    row_factors = {}
+    skipped = []
+    for i, u in enumerate(per_row):
+        p = parsed[i]
+        if p.get("kind") != "number" or p.get("value") is None:
+            continue
+        f = factor_by_unit.get(u)
+        if f is None:
+            skipped.append(i)
+            continue
+        if _norm_unit(u) == _norm_unit(canonical) and f == 1.0:
+            continue            # already in the canonical unit; nothing to change
+        converted_rows.append(i)
+        row_factors[i] = f
+        p["value"] = p["value"] * f
+        p["converted_from"] = u
+
+    mapping = {}
+    for u in per_row:
+        if u:
+            mapping[u] = mapping.get(u, 0) + 1
+
+    note = ("%d unit spelling(s) occur in this field (%s); every value was converted "
+            "with its own row's factor to %s. Inverse factors are recorded so each "
+            "converted value can be taken back to the number the source reported."
+            % (len(distinct), ", ".join("%s x%d" % (u, mapping[u]) for u in distinct),
+               canonical))
+    if skipped:
+        note += (" %d row(s) carry a unit that is not convertible here and were left "
+                 "in the source unit: rows %s" % (len(skipped), skipped[:20]))
         uncertainty.append(
-            "field %r declares unit %r whose conversion needs a quantity the case "
-            "does not supply; values are reported in the source unit"
-            % (col, source))
-        return unit_report[col]
-    converted = [i for i, p in enumerate(parsed)
-                 if p["kind"] == "number" and p["value"] is not None]
-    unit_report[col] = {
-        "field": col, "from_unit": source, "to_unit": canonical, "factor": factor,
-        "inverse_factor": (1.0 / factor) if factor else None,
-        "converted_rows": converted, "mapping": {source: len(rows)},
-        "reversible": True, "status": "ok",
-        "note": ("value_in_%s = value_in_%s * %r; the inverse factor is recorded so "
-                 "the transform can be undone exactly"
-                 % (canonical, source, factor)),
+            "field %r: %d row(s) carry a unit without a conversion factor; those "
+            "values stay in the source unit" % (col, len(skipped)))
+
+    return {
+        "field": col,
+        "from_unit": "mixed: " + " / ".join(distinct),
+        "to_unit": canonical,
+        "factor": None,
+        "factors": factor_by_unit,
+        "inverse_factors": inverse_by_unit,
+        "converted_rows": converted_rows,
+        "row_factors": row_factors,
+        "row_units": per_row,
+        "mapping": mapping,
+        "unit_source": unit_source,
+        "unit_column": ucol_used,
+        "reversible": True,
+        "status": "ok",
+        "note": note,
     }
-    return unit_report[col]
 
 
 class CleaningLog:
@@ -919,8 +918,56 @@ def clean_table(load, *, dictionary=None, workorder=None, key_fields=None):
             num, kind, note = parse_number_public(raw, delimiter=delimiter)
             parsed.append({"raw": raw, "value": num, "kind": kind, "note": note})
         parsed_columns[col] = parsed
+        numeric_like = any(p["kind"] == "number" for p in parsed)
+
+        # ---- units first -------------------------------------------------
+        # A unit conversion changes the numeric value, so it must run before the
+        # profile is computed and before any bound is compared: the dictionary's
+        # physical limits are stated in the canonical unit, and comparing an
+        # unconverted value with a canonical bound would flag real observations.
+        unit = str(declared_unit or "").strip()
+        if numeric_like:
+            if not unit:
+                unit = _unit_from_table(rows, col)
+            dim_name = _dimension_of(unit) if unit else None
+            if dim_name:
+                canonical = UNIT_FACTORS[dim_name]["canonical"]
+                before_values = [p.get("value") for p in parsed]
+                conv = _resolve_units(parsed, rows, col, unit, dim_name, canonical,
+                                      uncertainty)
+                unit_report[col] = conv
+                if conv.get("converted_rows"):
+                    log.add(
+                        kind="unit_conversion",
+                        field=col,
+                        affected_rows=conv["converted_rows"],
+                        before={str(i): "%s %s" % (before_values[i],
+                                                   conv["row_units"][i])
+                                for i in conv["converted_rows"]},
+                        after={"to_unit": conv["to_unit"],
+                               "factors": conv.get("factors")},
+                        rule="per-row unit conversion to the canonical unit",
+                        rationale=conv["note"],
+                        reversible=True,
+                    )
+                    # A converted number keeps its old unit label until the label is
+                    # updated too -- a reader would then take mg/L for ng/mL. The unit
+                    # column follows the value; the original unit stays in
+                    # change_log["before"] and in unit_report["row_units"].
+                    ucol = conv.get("unit_column")
+                    if ucol:
+                        for i in conv["converted_rows"]:
+                            if i < len(rows) and ucol in rows[i]:
+                                rows[i][ucol] = conv["to_unit"]
+            elif unit and _LOOKS_LIKE_A_UNIT.search(unit):
+                uncertainty.append(
+                    "field %r declares unit %r which is not in the conversion table; "
+                    "values are reported in the source unit" % (col, unit))
+
         profile = profile_field(parsed, field=col, declared_unit=declared_unit,
                                dictionary_entry=entry)
+        if numeric_like and not declared_unit and unit:
+            profile["unit_from"] = "table unit column"
         field_reports[col] = profile
         # A field with no numeric observations at all is a text/categorical column.
         # Running missing-value and outlier machinery over it would produce noise in
@@ -982,56 +1029,6 @@ def clean_table(load, *, dictionary=None, workorder=None, key_fields=None):
                 rationale=outl["decision"]["rationale"],
                 reversible=True,
             )
-        unit = str(declared_unit or "").strip()
-        if not unit:
-            # No dictionary: the table's own unit column still tells us the unit, and
-            # using it is what makes a dictionary-less case analysable at all.
-            unit = _unit_from_table(rows, col)
-            if unit:
-                field_reports[col]["unit_from"] = "table unit column"
-        dim_name = _dimension_of(unit) if unit else None
-        if dim_name:
-            canonical = UNIT_FACTORS[dim_name]["canonical"]
-            conv = _resolve_units(parsed, rows, col, unit, dim_name, canonical,
-                                  unit_report, uncertainty)
-            if conv and conv.get("converted_rows"):
-                log.add(
-                    kind="unit_conversion",
-                    field=col,
-                    affected_rows=conv["converted_rows"],
-                    before={str(i): "%s %s" % (parsed[i]["value"], conv["from_unit"])
-                            for i in conv["converted_rows"]},
-                    after={"to_unit": conv["to_unit"], "factor": conv["factor"]},
-                    rule="declared unit conversion",
-                    rationale=conv["note"],
-                    reversible=True,
-                )
-                for i in conv["converted_rows"]:
-                    if parsed[i]["kind"] == "number" and parsed[i]["value"] is not None:
-                        parsed[i]["value"] = parsed[i]["value"] * conv["factor"]
-                        parsed[i]["converted_from"] = conv["from_unit"]
-        elif unit and _COLUMN_IS_UNIT_NAME.match(col):
-            # a column that *holds* unit strings, not a measurement with a unit
-            unit_report[col] = {
-                "field": col,
-                "from_unit": unit,
-                "to_unit": None,
-                "factor": None,
-                "converted_rows": [],
-                "mapping": {},
-                "reversible": True,
-                "note": (
-                    "this column carries unit strings for other fields, not "
-                    "measurements; no conversion is applied to it"
-                ),
-                "status": "not_applicable",
-            }
-        elif unit and _LOOKS_LIKE_A_UNIT.search(unit):
-            uncertainty.append(
-                "field %r declares unit %r which is not in the conversion table; "
-                "values are reported in the source unit" % (col, unit)
-            )
-
     key_fields = key_fields or _infer_keys(columns, rows, dictionary)
     dupes = find_duplicates(rows, key_fields) if key_fields else {
         "groups": [], "n_groups": 0, "n_rows_affected": 0,
