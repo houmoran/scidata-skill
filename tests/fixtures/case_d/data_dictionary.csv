@@ -1,0 +1,6 @@
+field,description,unit,valid_min,valid_max,role
+sample_id,Sample identifier,,,,"key"
+matrix,Sample matrix,,,,"covariate"
+nitrate_value,Nitrate nitrogen concentration in the filtered sample,mg/L,0.001,50,"measure"
+unit,Unit the nitrate concentration is recorded in,,,,
+note,Free-text remark,,,,
