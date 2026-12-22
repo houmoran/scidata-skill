@@ -747,12 +747,22 @@ def _faults(cleaned):
             "note": twins["note"],
         })
     for field, conv in (cleaned.get("units") or {}).items():
-        if conv.get("factor") and conv.get("factor") != 1.0 \
+        converted = len(conv.get("converted_rows") or [])
+        if conv.get("factors") and len(conv.get("factors") or {}) > 1:
+            out.append({"field": field, "kind": "unit_conversion",
+                        "from": conv.get("from_unit"), "to": conv.get("to_unit"),
+                        "factor": conv.get("factor"),
+                        "factors": conv.get("factors"),
+                        "inverse_factors": conv.get("inverse_factors"),
+                        "n": converted,
+                        "mapping": conv.get("mapping"),
+                        "note": conv.get("note")})
+        elif conv.get("factor") and conv.get("factor") != 1.0 \
                 and conv.get("from_unit") != conv.get("to_unit"):
             out.append({"field": field, "kind": "unit_conversion",
                         "from": conv.get("from_unit"), "to": conv.get("to_unit"),
                         "factor": conv.get("factor"),
-                        "n": len(conv.get("converted_rows") or []),
+                        "n": converted,
                         "note": conv.get("note")})
     return out
 
