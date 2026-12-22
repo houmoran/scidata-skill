@@ -1,0 +1,18 @@
+sample_id,matrix,nitrate_value,unit,note
+W-01,groundwater,12.4,mg/L,ok
+W-02,groundwater,8.7,μg/mL,ok
+W-03,groundwater,0.012,mg/L,ok
+W-04,groundwater,5400,ng/mL,ok
+W-05,groundwater,15.1,mg/L,ok
+W-06,surface,9.8,μg/mL,ok
+W-07,surface,11.2,mg/L,ok
+W-08,surface,0.014,mg/L,ok
+W-09,surface,6200,ng/mL,ok
+W-10,surface,0.015,mg/L,ok
+W-11,wastewater,16.7,μg/L,ok
+W-12,wastewater,0.016,mg/L,ok
+W-13,groundwater,-999,mg/L,logger sentinel
+W-14,groundwater,<0.001,mg/L,below detection limit
+W-15,surface,,mg/L,blank cell
+W-16,wastewater,0.018,g/L,unit differs from its neighbours
+W-17,groundwater,80,mg/L,above the dictionary maximum
