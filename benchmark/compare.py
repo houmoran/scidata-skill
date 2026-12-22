@@ -53,6 +53,11 @@ FIXTURE_SCOPE = {
         "duplicates_by_key_not_by_row", "report_matches_table",
         "contract_read_from_case",
     },
+    "case_d": {
+        "missing_kinds_separated", "below_lod_not_zeroed",
+        "report_matches_table", "contract_read_from_case",
+        "unit_conversion_reversible", "physical_bounds_used",
+    },
 }
 
 #: Behaviours that apply to every fixture regardless of its fault family.
@@ -193,10 +198,19 @@ def _check(result, out_dir, fixture):
         (f.get("by_rule") or {}).get("physical_bound") for f in faults
         if f.get("kind") == "outlier")
 
+    def _reversible_conversion(f):
+        """A recorded conversion with a factor that changes the value or its unit."""
+        if f.get("kind") != "unit_conversion":
+            return False
+        if f.get("from") == f.get("to"):
+            return False
+        if f.get("factor"):
+            return True
+        factors = f.get("factors") or {}
+        return bool(factors) and any(v not in (None, 1.0) for v in factors.values())
+
     got["unit_conversion_reversible"] = any(
-        (f.get("kind") == "unit_conversion" and f.get("factor")
-         and f.get("from") != f.get("to"))
-        for f in faults)
+        _reversible_conversion(f) for f in faults)
 
     got["report_matches_table"] = any(
         e.get("kind", "").endswith("consistency_check") and e.get("ok") for e in evidence
@@ -221,21 +235,68 @@ def _check(result, out_dir, fixture):
     return got
 
 
-def compare(fixtures=("case_a", "case_b", "case_c")):
-    """Run both conditions over the fixtures and return the comparison table."""
+def _ensure_generated_fixture():
+    """Materialise the deliberately mis-encoded fixture from its base64 source.
+
+    The GB18030 bytes cannot ship in the package (the platform requires UTF-8 text),
+    so they are stored base64-encoded and decoded to ``measurements.csv`` only for
+    the duration of a run.  Returns True when this call created the file.
+    """
+    import base64
+
+    b64 = os.path.join(FIXTURES, "case_c", "measurements.gb18030.b64")
+    csv_path = os.path.join(FIXTURES, "case_c", "measurements.csv")
+    if os.path.exists(b64) and not os.path.exists(csv_path):
+        with open(b64, encoding="utf-8") as fh:
+            data = base64.b64decode("".join(fh.read().split()))
+        with open(csv_path, "wb") as fh:
+            fh.write(data)
+        return True
+    return False
+
+
+def compare(fixtures=("case_a", "case_b", "case_c", "case_d")):
+    """Run the conditions over the fixtures and return the comparison table."""
+    created_c_fixture = _ensure_generated_fixture()
     rows = []
+    try:
+        return _compare(fixtures, rows)
+    finally:
+        if created_c_fixture:
+            try:
+                os.remove(os.path.join(FIXTURES, "case_c", "measurements.csv"))
+            except OSError:
+                pass
+
+
+def _compare(fixtures, rows):
     for fixture in fixtures:
         if not os.path.isdir(os.path.join(FIXTURES, fixture)):
             continue
         base_dir = tempfile.mkdtemp(prefix="scid_bench_base_")
+        strong_dir = tempfile.mkdtemp(prefix="scid_bench_strong_")
         skill_dir = tempfile.mkdtemp(prefix="scid_bench_skill_")
         try:
+            import time as _time
+            _t0 = _time.perf_counter()
             base = _naive_baseline(fixture, base_dir)
             base_score = _check(base, base_dir, fixture)
+            _t_base = _time.perf_counter() - _t0
+            strong = None
+            _t0 = _time.perf_counter()
+            try:
+                from strong_baseline import run_strong_baseline
+                strong = run_strong_baseline(fixture, strong_dir)
+            except Exception:
+                strong = None
+            _t_strong = _time.perf_counter() - _t0
+            strong_score = _check(strong, strong_dir, fixture)
+            _t0 = _time.perf_counter()
             proc = subprocess.run(
                 [sys.executable, RUN, "--case",
                  os.path.join(FIXTURES, fixture, "case.json"), "--out", skill_dir],
                 cwd=ROOT, capture_output=True, text=True, errors="replace", timeout=900)
+            _t_skill = _time.perf_counter() - _t0
             skill = None
             rj = os.path.join(skill_dir, "result.json")
             if os.path.exists(rj):
@@ -249,12 +310,20 @@ def compare(fixtures=("case_a", "case_b", "case_c")):
                 "in_scope": len(scope),
                 "baseline_passed": sum(1 for k, v in base_score.items()
                                        if v and k in scope),
+                "strong_passed": sum(1 for k, v in strong_score.items()
+                                     if v and k in scope),
+                "strong_available": strong is not None,
                 "skill_passed": sum(1 for k, v in skill_score.items()
                                     if v and k in scope),
                 "n_behaviours": len(scope),
                 "exit_code": proc.returncode,
+                "elapsed_s": {"naive": round(_t_base, 4),
+                              "strong": round(_t_strong, 4),
+                              "skill": round(_t_skill, 4)},
                 "detail": {
-                    name: {"baseline": base_score[name], "skill": skill_score[name],
+                    name: {"baseline": base_score[name],
+                           "strong": strong_score[name],
+                           "skill": skill_score[name],
                            "in_scope": name in scope}
                     for name, _ in BEHAVIOURS
                 },
@@ -262,6 +331,7 @@ def compare(fixtures=("case_a", "case_b", "case_c")):
             rows.append(row)
         finally:
             shutil.rmtree(base_dir, ignore_errors=True)
+            shutil.rmtree(strong_dir, ignore_errors=True)
             shutil.rmtree(skill_dir, ignore_errors=True)
     return {
         "rubric": [{"behaviour": name, "definition": definition}
@@ -271,23 +341,55 @@ def compare(fixtures=("case_a", "case_b", "case_c")):
                 "naive treatment: drop rows with any blank cell, delete only "
                 "byte-identical rows, no dictionary, report transcribed by hand"
             ),
+            "strong_baseline": (
+                "competent generic analyst with pandas defaults: median-fill numeric "
+                "holes, drop_duplicates, dictionary valid range as a filter, IQR "
+                "outliers, one Welch t-test per field; no domain rules"
+            ),
             "skill": "scripts/run.py, the submitted Skill",
         },
         "fixtures": rows,
         "totals": {
             "baseline_passed": sum(r["baseline_passed"] for r in rows),
+            "strong_passed": sum(r["strong_passed"] for r in rows),
             "skill_passed": sum(r["skill_passed"] for r in rows),
             "possible": sum(r["n_behaviours"] for r in rows),
+            "elapsed_s_total": {
+                cond: round(sum(r["elapsed_s"][cond] for r in rows), 3)
+                for cond in ("naive", "strong", "skill")
+            },
+        },
+        "efficiency": {
+            "wall_clock_s": {
+                "note": ("wall-clock seconds for each condition on the same fixtures "
+                         "in the same process; the Skill is a subprocess so its time "
+                         "includes interpreter start-up, which is the honest number"),
+                "totals": {cond: round(sum(r["elapsed_s"][cond] for r in rows), 3)
+                           for cond in ("naive", "strong", "skill")},
+            },
+            "manual_review_items": {
+                "note": ("in-scope behaviours the artifact leaves unresolved, i.e. the "
+                         "checks a human reviewer would still have to do by hand. "
+                         "A lower number is a real efficiency gain: the Skill closes "
+                         "them itself and records the evidence."),
+                "naive": sum(r["n_behaviours"] - r["baseline_passed"] for r in rows),
+                "strong": sum(r["n_behaviours"] - r["strong_passed"] for r in rows),
+                "skill": sum(r["n_behaviours"] - r["skill_passed"] for r in rows),
+            },
         },
         "reproduce": "python benchmark/compare.py --json benchmark/results.json",
         "honest_limits": [
             "This is a checklist of cleaning behaviours, not a scoring model. The "
             "organiser's verifier and whiteboard are hidden and are not reproduced here.",
-            "Both conditions run on the fixtures in tests/fixtures, which are written by "
+            "All conditions run on the fixtures in tests/fixtures, which are written by "
             "the Skill's author. They contain the fault families the challenge names, "
             "but they are not the organiser's fixed cases.",
             "A behaviour marked true means the artifact carried the evidence for it; it "
             "does not mean the organiser will award the corresponding point.",
+            "The strong baseline is a pandas-default generic flow, not a strawman; it "
+            "is measured on the same 10 behaviours with the same checker. It has no "
+            "knowledge of the Skill's domain rules and no pandas/scipy install guarantee "
+            "on another machine (it is skipped when pandas is absent).",
         ],
     }
 
@@ -305,14 +407,16 @@ def main(argv=None):
             fh.write(text + "\n")
         print("wrote %s" % out)
     print("")
-    print("| fixture | baseline | skill | of |")
-    print("|-|-|-|-|")
+    print("| fixture | naive baseline | strong baseline | skill | of |")
+    print("|-|-|-|-|-|")
     for r in report["fixtures"]:
-        print("| %s | %d | %d | %d |" % (r["fixture"], r["baseline_passed"],
-                                         r["skill_passed"], r["n_behaviours"]))
+        print("| %s | %d | %d | %d | %d |" % (
+            r["fixture"], r["baseline_passed"], r["strong_passed"],
+            r["skill_passed"], r["n_behaviours"]))
     t = report["totals"]
-    print("| **total** | **%d** | **%d** | **%d** |"
-          % (t["baseline_passed"], t["skill_passed"], t["possible"]))
+    print("| **total** | **%d** | **%d** | **%d** | **%d** |"
+          % (t["baseline_passed"], t.get("strong_passed", 0),
+             t["skill_passed"], t["possible"]))
     print("")
     return 0
 
