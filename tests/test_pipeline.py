@@ -394,6 +394,86 @@ def main():
 
     check("case_c_honours_a_different_contract", case_c_contract_from_case)
 
+    # ---------------- case D: mixed units ----------------
+    out_d = _fresh("d")
+
+    def case_d_runs():
+        proc, result = run_case("case_d", out_d)
+        outs["d"] = (proc, result)
+        assert result is not None, "no result.json; stderr: %s" % proc.stderr[-900:]
+        assert proc.returncode in (0, 1), "exit %r; stderr: %s" % (
+            proc.returncode, proc.stderr[-900:])
+        return "exit=%d" % proc.returncode
+
+    check("case_d_runs_with_mixed_units", case_d_runs)
+
+    def case_d_converted():
+        _p, result = outs["d"]
+        rows = (result.get("main_result") or {}).get("table") or {}
+        # The cleaned CSV is the authoritative artifact for the numbers.
+        import csv as _csv
+
+        path = os.path.join(out_d, "tables", "cleaned.csv")
+        assert os.path.exists(path), "cleaned.csv missing"
+        with open(path, encoding="utf-8") as fh:
+            cleaned = {r["sample_id"]: r for r in _csv.DictReader(fh)}
+        assert cleaned["W-16"]["nitrate_value"] in ("18.0", "18"), (
+            "0.018 g/L should convert to 18 mg/L, got %r"
+            % cleaned["W-16"]["nitrate_value"])
+        assert cleaned["W-04"]["nitrate_value"] in ("5.4",), (
+            "5400 ng/mL should convert to 5.4 mg/L, got %r"
+            % cleaned["W-04"]["nitrate_value"])
+        assert cleaned["W-11"]["nitrate_value"].startswith("0.0167"), (
+            "16.7 μg/L should convert to 0.0167 mg/L, got %r"
+            % cleaned["W-11"]["nitrate_value"])
+        assert cleaned["W-02"]["nitrate_value"] in ("8.7",), (
+            "8.7 μg/mL (factor 1 to mg/L) should stay 8.7, got %r"
+            % cleaned["W-02"]["nitrate_value"])
+        return "W-16=18 mg/L, W-04=5.4, W-11=0.0167, W-02=8.7"
+
+    check("case_d_converts_each_row_by_its_own_unit", case_d_converted)
+
+    def case_d_factors_recorded():
+        _p, result = outs["d"]
+        faults = (result or {}).get("fault_diagnosis") or []
+        conv = [f for f in faults if f.get("kind") == "unit_conversion"]
+        assert conv, "no unit_conversion fault recorded for the mixed column"
+        f = conv[0]
+        factors = f.get("factors") or {}
+        assert len(factors) == 5, "expected 5 unit spellings, got %r" % list(factors)
+        assert factors.get("g/L") == 1000.0, "g/L factor is %r" % factors.get("g/L")
+        inv = f.get("inverse_factors") or {}
+        assert inv.get("ng/mL") == 1000.0, "inverse factor for ng/mL is %r" % inv.get("ng/mL")
+        assert f.get("n") == 6, "expected 6 converted rows, got %r" % f.get("n")
+        return "5 factors, inverse factors recorded, %d rows" % f.get("n")
+
+    check("case_d_records_factor_and_inverse", case_d_factors_recorded)
+
+    def case_d_unit_label_updated():
+        _p, result = outs["d"]
+        import csv as _csv
+
+        with open(os.path.join(out_d, "tables", "cleaned.csv"), encoding="utf-8") as fh:
+            cleaned = {r["sample_id"]: r for r in _csv.DictReader(fh)}
+        assert cleaned["W-16"]["unit"] == "mg/L", (
+            "a converted row kept its old unit label: %r" % cleaned["W-16"]["unit"])
+        assert cleaned["W-02"]["unit"] == "mg/L", (
+            "a converted row kept its old unit label: %r" % cleaned["W-02"]["unit"])
+        return "converted rows now carry the canonical unit label"
+
+    check("case_d_unit_label_follows_the_value", case_d_unit_label_updated)
+
+    def case_d_physical_bound_after_conversion():
+        _p, result = outs["d"]
+        faults = (result or {}).get("fault_diagnosis") or []
+        outl = [f for f in faults if f.get("kind") == "outlier"]
+        assert outl, "no outlier was detected"
+        assert outl[0].get("n", 0) >= 1, "the 80 mg/L value above the maximum was not caught"
+        return "post-conversion bound check flags %d row(s)" % outl[0].get("n")
+
+    check("case_d_physical_bound_applies_after_conversion",
+          case_d_physical_bound_after_conversion)
+
     # ---------------- cross-cutting ----------------
     def no_secrets():
         bad = []
@@ -490,7 +570,7 @@ def main():
 
     check("harbor_resource_limits", limits)
 
-    for path in (out_a, out_b, out_c):
+    for path in (out_a, out_b, out_c, out_d):
         shutil.rmtree(path, ignore_errors=True)
 
     teardown_fixture_c()
