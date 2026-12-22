@@ -1,0 +1,19 @@
+{
+  "case_id": "fixture-case-d-mixed-units",
+  "title": "Mixed-unit concentration survey with per-row conversion",
+  "output_contract": {
+    "required_fields": [
+      "case_id",
+      "status",
+      "main_result",
+      "sources",
+      "evidence",
+      "change_log",
+      "fault_diagnosis",
+      "uncertainty",
+      "provenance",
+      "contract_coverage"
+    ]
+  },
+  "key_fields": ["sample_id"]
+}
