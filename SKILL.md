@@ -148,6 +148,8 @@ provenance.json          输入哈希、编码判定、随机种子、运行环�
 - **小数逗号只在分隔符是 `;`/`\t`/`|` 时启用**：`23,4` 在分号表里是 23.4；同样的字符串在逗号表里与千分位不可区分，此时**拒绝按小数解析并报为不可解析**，不猜。
 - 单位来源有两处，本 Skill 都用：数据字典声明的单位，以及表格自带的 `unit`/`单位` 列。两者冲突时用表格的值并把冲突记进 `uncertainty`，不静默覆盖。
 - **只对真正混用的列做换算**：一个始终以 `ng/mL` 记录的列不需要被改名成该量纲的规范单位——那会改动每个数字却不改变任何结论，还让表更难读。题面点名的故障是「一处 mg/L、一处 μg/mL」，所以换算只在同一字段出现多种单位时执行，并把 `factor`/`inverse_factor` 一并记下，保证可逆。
+- **混合单位按「每一行自己的单位」换算**（不是取整列最常见的那个）。`unit` 列的每一行查自己的因子换到规范单位（如 `0.018 g/L` → `18.0 mg/L`，`5400 ng/mL` → `5.4 mg/L`），`unit_report` 里保留 `factors`/`inverse_factors` 与每行的 `row_units`；被换算的行，`unit` 标签同步改成规范单位（否则 `5.4 ng/mL` 会被误读）——原单位留在 `change_log` 的 `before` 里。
+- **先换算、后判边界**：字典的物理上下限是用规范单位写的，所以单位换算在 profile 与异常判定之前完成；否则拿 `μg/L` 的值和 `mg/L` 的边界比，会误伤真实观测。
 - 单位不在换算表内（例如需要摩尔质量的 `mol/L`）→ **不猜**，保留源单位并在 `uncertainty` 里说明。
 
 ### 5.5 质量报告：数字必须与结果表一致
@@ -227,8 +229,8 @@ python tests/inject_contract.py
 ## 9. 自测与自查
 
 ```bash
-# 端到端行为测试：三个 fixture 案例，覆盖编码/分隔符/哨兵/重复/单位/契约注入
-python tests/test_pipeline.py          # 24 项
+# 端到端行为测试：四个 fixture 案例，覆盖编码/分隔符/哨兵/重复/单位/契约注入
+python tests/test_pipeline.py          # 29 项
 
 # 契约注入测试（证明契约是读来的）
 python tests/inject_contract.py        # 6 项
@@ -239,22 +241,27 @@ python tests/test_stats_core.py        # 60 项
 # SVG 引擎结构与可渲染性
 python tests/test_svgplot.py           # 38 项
 
-# 与基线的对照（「增益可验证性」证据）
+# 负向输入：空表 / 仅表头 / 整列缺失 / 残缺行 / 二进制垃圾 / case 损坏
+python tests/test_negative.py          # 9 项
+
+# 与基线的对照（「增益可验证性」证据），以及错误做法的偏差量级
 python benchmark/compare.py --json benchmark/results.json
+python benchmark/deviations.py
 ```
 
-四个测试脚本都只依赖标准库，全部 `PASS` 才返回 0，可直接当 CI 闸门。
+五个测试脚本都只依赖标准库，全部 `PASS` 才返回 0，可直接当 CI 闸门。
 
 已实测的对照结果（由上面那条命令生成，未手工编辑）：
 
-| fixture | naive baseline | 本 Skill | 该项在本案例的范围内 |
-|-|-|-|-|
-| case_a（清洗） | 0 | 6 | 6 |
-| case_b（统计） | 0 | 5 | 5 |
-| case_c（存储故障） | 0 | 5 | 5 |
-| 合计 | 0 | 16 | 16 |
+| fixture | naive 基线 | 强基线（pandas 默认流程） | 本 Skill | 该项在本案例的范围内 |
+|-|-|-|-|-|
+| case_a（清洗） | 0 | 1 | 6 | 6 |
+| case_b（统计） | 0 | 0 | 5 | 5 |
+| case_c（存储故障） | 0 | 1 | 5 | 5 |
+| case_d（混合单位） | 0 | 1 | 6 | 6 |
+| 合计 | 0 | 3 | 22 | 22 |
 
-每个 fixture 只评它被设计来覆盖的故障族；范围外的行为标为 out-of-scope，不计入。
+强基线是合格通用 Agent 的 pandas 默认流程（中位数填补、drop_duplicates、字典范围过滤、IQR 异常、Welch t），不含本 Skill 的领域规则；它拿到的 3 分是通用做法确实能覆盖的部分。每个 fixture 只评它被设计来覆盖的故障族；范围外的行为标为 out-of-scope，不计入。
 
 ---
 
