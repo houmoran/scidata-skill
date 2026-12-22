@@ -71,6 +71,7 @@ python scripts/run.py --case /input/case.json --out /app/output
 
 - **baseline（naive）**：丢掉任何含空单元格的行；只删整行完全相同的记录；不读数据字典；报告数字手抄。
   这是通用 Agent 在没有领域规则时倾向产生的处理。
+- **strong baseline（合格通用 Agent）**：pandas 默认流程——数值列缺失按中位数填补、`drop_duplicates()` 删整行重复、用字典的合法范围做过滤、IQR 标异常、每列与分组列前两组做一个 Welch t 检验；不含本 Skill 的领域规则。
 - **skill**：`scripts/run.py`，即本作品。
 
 复跑方式：
@@ -98,44 +99,77 @@ python benchmark/compare.py --json benchmark/results.json
 
 由 `python benchmark/compare.py --json benchmark/results.json` 生成，未手工编辑：
 
-| fixture | baseline | skill | 该项在本案例的范围内 |
-|-|-|-|-|
-| case_a（清洗：哨兵/检出限/重复/物理边界） | 0 | 6 | 6 |
-| case_b（统计：假设/效应量/多重比较） | 0 | 5 | 5 |
-| case_c（存储故障：BOM/GB18030/分号/小数逗号） | 0 | 5 | 5 |
-| **合计** | **0** | **16** | **16** |
+| fixture | naive 基线 | 强基线（pandas） | skill | 该项在本案例的范围内 |
+|-|-|-|-|-|
+| case_a（清洗：哨兵/检出限/重复/物理边界） | 0 | 1 | 6 | 6 |
+| case_b（统计：假设/效应量/多重比较） | 0 | 0 | 5 | 5 |
+| case_c（存储故障：BOM/GB18030/分号/小数逗号） | 0 | 1 | 5 | 5 |
+| case_d（混合单位：mg/L、μg/mL、ng/mL、μg/L、g/L） | 0 | 1 | 6 | 6 |
+| **合计** | **0** | **3** | **22** | **22** |
+
+**强基线通过了哪 3 项、为什么其余过不了**：它用字典范围过滤，所以 `physical_bounds_used` 在 case_a / case_d 通过；它在 case_c 的 `drop_duplicates` 恰好删掉了一组完全相同的行，算 `duplicates_by_key_not_by_row` 通过。它没有过关的项目正是它的设计边界：`<0.001` 被 `pd.to_numeric` 变成 NaN 再被中位数填补（`below_lod_not_zeroed` 假，且三种缺失被并成一种）；单位列按字面信任，`0.018 g/L` 被读成 0.018 mg/L（`unit_conversion_reversible` 假）；不读 `case.json` 的 `output_contract`；t 检验前不做正态性/方差齐性检查；没有效应量、置信区间与多重比较校正；报告数字没有和结果表对账的步骤。这些是领域规则带来的边际，不是稻草人。
 
 **为什么每行只测一部分行为**：每个 fixture 被设计来覆盖不同的故障族。清洗案例不含统计推断，统计案例没有哨兵与检出限。把案例里根本不存在的故障算作「miss」会让差距看起来更大却毫无意义，所以 `FIXTURE_SCOPE` 显式声明每个案例覆盖哪些行为，范围外的标为 out-of-scope 而不是失分。
 
 **这个对照证明了什么，没证明什么——必须分清：**
 
-- **证明了**：在上述范围内，naive 基线的输出**结构上无法**通过任何一项（它根本不读数据字典，所以 `physical_bounds_used` 恒为假；不读契约，所以 `contract_read_from_case` 恒为假）。这些差异是**结构性的、可复跑的**，不是调参调出来的。
+- **证明了**：在上述范围内，naive 基线的输出**结构上无法**通过任何一项；强基线（合格通用 pandas 流程）只能拿到 3/22。差距来自读字典、读契约、缺失三分类、逐行可逆单位换算、假设检验与报告回查这些**规则**，不是调参调出来的。
 - **没有证明**：这不预测官方分数。组织方的隐藏 verifier 与固定白板不可获取。检查项等权，而官方评分维度有权重（实际效果 40 / 使用增益 25 / 创新增益 15 / 可靠体验 10 / 生态贡献 10），两者不可换算。
-- **仍然存在的局限**：三个 fixture 由作者编写。它们覆盖了题面点名的故障族，但不是组织方的固定案例。
+- **仍然存在的局限**：四个 fixture 由作者编写。它们覆盖了题面点名的故障族，但不是组织方的固定案例。
+
+### 错误做法的代价（偏差量级）
+
+「通用 Agent 做法 → 本 Skill 做法 → 偏差量级」。每个数字由 `python benchmark/deviations.py` 从 fixture 原始 CSV 重新计算（`benchmark/deviations.json`），不是手写的：
+
+| fixture | 常见做法 | 本 Skill 的规则 | 错误值 | 正确值 | 量级 |
+|-|-|-|-|-|-|
+| case_a | 把 `-999` 当测量值算均值 | 判 `entry_missing` 并排除（R2.2） | 均值 **-33.59**（n=16） | 均值 **15.46**（n=14） | 符号相反 |
+| case_a | 把 `<0.05` 写成 0 | `below_lod` 左删失保留并排除（R2.3） | 均值 **14.43**（n=15） | 均值 **15.46**（n=14） | 偏低 1.03 |
+| case_d | 忽略 unit 列：`0.018 g/L` 读成 `0.018 mg/L` | 逐行按自己的单位换算（R5.4） | 0.018 mg/L | **18.0 mg/L** | ×1000 |
+| case_d | `5400 ng/mL` 当作 mg/L | ng/mL 因子 0.001 | 5400 | **5.4** | ×1000 |
+| case_d | `6200 ng/mL` 当作 mg/L | ng/mL 因子 0.001 | 6200 | **6.2** | ×1000 |
+| case_a | 只删整行相同（大小写/空格不同当不同样本） | 主键归一化后归并（R4.2/R4.3） | 18 行 → 留 3 条重复 | 18 → 15 个键 | 3 条重复未删 |
+
+这些是 fixture 上的实测偏差，不是官方分数；它们说明的只是「不按这些规则做会错多少」。
+
+### 效率与人工复核成本
+
+`benchmark/results.json` 的 `efficiency` 节记录同一次运行里的墙钟秒数与「仍未解决、需要人工复核的项数」：
+
+| 条件 | 4 个 fixture 总耗时 | 留给人工复核的项（共 22 项） |
+|-|-|-|
+| naive 基线 | 0.007 s | 22 |
+| 强基线（pandas） | 0.522 s | 19 |
+| **本 Skill** | **1.609 s** | **0** |
+
+说明：本 Skill 是一个子进程，耗时含解释器启动（诚实口径）；它比基线慢，但把 22 项需要人来追查的核对（缺失三态、级联异常、单位因子、假设检验前提、校正后 p、报告数字回溯）变成 0 项待办——**效率增益来自「不用人来复核」而不是「跑得快」**。秒数随机器波动，复跑 `python benchmark/compare.py --json benchmark/results.json` 即可复算。
 
 ### 自测覆盖
 
 | 脚本 | 覆盖 | 数量 |
 |-|-|-|
-| `tests/test_pipeline.py` | 三个 fixture 端到端；编码/分隔符/哨兵/重复/物理边界/契约/图件 SVG 合法性/报告一致性/重跑确定性 | 24/24 |
+| `tests/test_pipeline.py` | 四个 fixture 端到端；编码/分隔符/哨兵/重复/物理边界/逐行单位换算/契约/图件 SVG 合法性/报告一致性/重跑确定性 | 29/29 |
+| `tests/test_negative.py` | 负向输入：空 CSV、仅表头、整列缺失、残缺行、二进制垃圾、缺 case.json、非法 JSON、无表、路径不存在；断言无 traceback 且退出码/说明正确 | 9/9 |
 | `tests/inject_contract.py` | 注入未知契约字段；无契约时的回落；`all_present` 无字面量 | 6/6 |
 | `tests/test_stats_core.py` | 分布函数数值精度（对照公开表值）；统计量正确性；边界情形 | 60/60 |
 | `tests/test_svgplot.py` | 每种图型的 XML 可解析性、元素计数、坐标不越界、确定性、配色检验 | 38/38 |
 
 全部只用标准库，全部 `PASS` 才返回 0，可直接当 CI 闸门。
 
+**负向路径的行为**（`tests/test_negative.py` 的实测）：空 CSV / 仅表头 → exit 1、status partial；缺 case.json / 非法 JSON / 不存在的路径 → **exit 2** 并在 result.json 写明 `failed`；二进制垃圾、整列缺失、残缺行 → 不抛 traceback，已做 ragged 修复并计数。这些用例现在可复跑，而不是只在文档里描述。
+
 ### 本地硬约束闸门
 
 用与本题集同源的离线闸门脚本（`local_eval.py`，依据官方 task.md 的分值表与 Harbor 约定）对四个赛题各跑一遍：
 
-| 赛题 | 结论 | FAIL | 本地实得 | 可测满分 |
-|-|-|-|-|-|
-| challenge-a0e888fa（清洗） | WARN | 0 | 56.0 | 56.0 |
-| challenge-c0e1e220（统计） | WARN | 0 | 56.0 | 56.0 |
-| challenge-9562cc8d（可视化） | WARN | 0 | 56.0 | 56.0 |
-| agent-6aefb2fd（多步骤） | WARN | 0 | 56.0 | 56.0 |
+| 赛题 | 结论 | FAIL | WARN | 本地实得 | 可测满分 |
+|-|-|-|-|-|-|
+| challenge-a0e888fa（清洗） | PASS | 0 | 0 | 56.0 | 56.0 |
+| challenge-c0e1e220（统计） | PASS | 0 | 0 | 56.0 | 56.0 |
+| challenge-9562cc8d（可视化） | PASS | 0 | 0 | 56.0 | 56.0 |
+| agent-6aefb2fd（多步骤） | PASS | 0 | 0 | 56.0 | 56.0 |
 
-唯一的 WARN 是根目录缺 `GITHUB_URL.txt`（提交时补上即可拿到 +5 附加分）。**这同样是闸门指标，不是分数预测**——该脚本作者用 24 个真实获评包校准，与真实分数的相关系数约为 0。
+`GITHUB_URL.txt` 已指向公开仓库并纳入计分。**这同样是闸门指标，不是分数预测**——该脚本作者用 24 个真实获评包校准，与真实分数的相关系数约为 0。
 
 ---
 
