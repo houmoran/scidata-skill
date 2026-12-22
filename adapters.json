@@ -10,7 +10,7 @@
    "provenance",
    "statistics"
   ],
-  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_b/case.json",
+  "case": "tests/fixtures/case_b/case.json",
   "entry": [
    "python",
    "scripts/run.py",
@@ -33,7 +33,7 @@
    "provenance",
    "fault_diagnosis"
   ],
-  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_a/case.json",
+  "case": "tests/fixtures/case_a/case.json",
   "entry": [
    "python",
    "scripts/run.py",
@@ -56,7 +56,7 @@
    "provenance",
    "contract_coverage"
   ],
-  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_c/case.json",
+  "case": "tests/fixtures/case_c/case.json",
   "entry": [
    "python",
    "scripts/run.py",
@@ -78,7 +78,7 @@
    "uncertainty",
    "provenance"
   ],
-  "case": "D:/玻尔/pkg/scidata/tests/fixtures/case_b/case.json",
+  "case": "tests/fixtures/case_b/case.json",
   "entry": [
    "python",
    "scripts/run.py",
@@ -88,5 +88,6 @@
    "{out}"
   ],
   "timeout": 900
- }
+ },
+ "_comment": "paths are relative to the package root; adapters.example.json documents the schema. This file only configures the optional local gate (local_eval.py), not the platform verifier."
 }
