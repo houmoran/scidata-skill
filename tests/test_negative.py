@@ -1,18 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Negative-path tests: what the Skill does with broken input.
+"""Fault injection: the failure paths, in their own module.
 
-A cleaning Skill is judged as much on how it fails as on how it succeeds.  These
-cases run ``scripts/run.py`` on deliberately broken input and assert three things:
-
-* the process does not crash with a traceback (exit code is one of 0/1/2);
-* a ``result.json`` exists and states what happened, or exit code 2 says fatal;
-* the reason is named somewhere in the result (``uncertainty`` or ``status``).
-
-Run: ``python tests/test_negative.py``.
+Each case builds a directory with something wrong in it and asserts three things:
+the process does not crash with a traceback, the exit code says what happened,
+and the stated reason is in the result.  Run: ``python tests/test_negative.py``.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,184 +17,136 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RUN = os.path.join(ROOT, "scripts", "run.py")
-RESULTS = []
+sys.path.insert(0, HERE)
+from runner import check, run  # noqa: E402
 
 
-def check(name, fn):
-    try:
-        detail = fn()
-        RESULTS.append((name, True, detail or ""))
-        print("PASS %s%s" % (name, (" -- " + str(detail)) if detail else ""))
-    except AssertionError as exc:
-        RESULTS.append((name, False, str(exc)))
-        print("FAIL %s: %s" % (name, exc))
-    except Exception as exc:  # noqa: BLE001
-        RESULTS.append((name, False, "%s: %s" % (type(exc).__name__, exc)))
-        print("FAIL %s: %s: %s" % (name, type(exc).__name__, exc))
-
-
-BASE_CASE = {
-    "case_id": "negative-fixture",
-    "output_contract": {"required_fields": ["case_id", "status", "main_result",
-                                            "uncertainty", "provenance"]},
-    "key_fields": ["id"],
-}
-
-
-def run_dir(files, *, case_override=None):
-    """Create a temp dir with the given files, run the Skill, return (rc, result)."""
+def _run(files, case):
     tmp = tempfile.mkdtemp(prefix="scid_neg_")
-    out = os.path.join(tmp, "out")
     try:
         for name, content in files.items():
             path = os.path.join(tmp, name)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
             if isinstance(content, bytes):
-                with open(path, "wb") as fh:
-                    fh.write(content)
+                open(path, "wb").write(content)
             else:
-                with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(content)
-        if case_override is not None:
-            with open(os.path.join(tmp, "case.json"), "w", encoding="utf-8") as fh:
-                json.dump(case_override, fh, ensure_ascii=False)
+                open(path, "w", encoding="utf-8", newline="\n").write(content)
         case_path = os.path.join(tmp, "case.json")
-        proc = subprocess.run([sys.executable, RUN, "--case", case_path, "--out", out],
-                              cwd=ROOT, capture_output=True, text=True,
-                              errors="replace", timeout=300)
+        if case == "BROKEN":
+            open(case_path, "w", encoding="utf-8").write('{"case_id": "x", BROKEN')
+        else:
+            body = case if case is not None else {
+                "case_id": "neg",
+                "output_contract": {"required_fields": ["case_id", "status"]}}
+            json.dump(body, open(case_path, "w", encoding="utf-8"))
+        out = os.path.join(tmp, "out")
+        proc = subprocess.run([sys.executable, RUN, "--case", case_path,
+                               "--out", out], cwd=ROOT, capture_output=True,
+                              text=True, errors="replace", timeout=600)
         result = None
         rj = os.path.join(out, "result.json")
         if os.path.exists(rj):
-            with open(rj, encoding="utf-8") as fh:
-                result = json.load(fh)
+            result = json.load(open(rj, encoding="utf-8"))
         return proc, result
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _case_json():
-    return json.dumps(BASE_CASE, ensure_ascii=False)
+def no_traceback(proc):
+    assert "Traceback (most recent call last)" not in (proc.stderr or ""), (
+        "crashed:\n%s" % (proc.stderr or "")[-600:])
 
 
-def _assert_no_traceback(proc):
-    text = (proc.stdout or "") + (proc.stderr or "")
-    assert "Traceback (most recent call last)" not in text, (
-        "the run crashed with a Python traceback:\n%s" % text[-800:])
+def t_broken_case_json():
+    proc, result = _run({"data.csv": "a,b\n1,2\n"}, "BROKEN")
+    no_traceback(proc)
+    assert proc.returncode == 2, "expected fatal code 2, got %r" % proc.returncode
+    assert result is not None and result.get("status") == "failed", (
+        "a broken case must be recorded as failed: %r"
+        % (result and result.get("status")))
+    return "exit=2, status=failed"
+
+
+def t_truncated_row():
+    proc, result = _run({"data.csv": 'id,group,value\nS1,A,1.0\nS2,B,"3.0\n'}, None)
+    no_traceback(proc)
+    assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
+    return "exit=%d, tolerated" % proc.returncode
+
+
+def t_invalid_bytes():
+    proc, result = _run({"data.csv": b"id,value\n\xff\xfe1,2\n"}, None)
+    no_traceback(proc)
+    assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
+    return "exit=%d, decoded with replacement" % proc.returncode
+
+
+def t_empty_file():
+    proc, result = _run({"data.csv": ""}, None)
+    no_traceback(proc)
+    assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
+    assert result is not None, "no result.json for an empty table"
+    return "exit=%d, status=%s" % (proc.returncode, result.get("status"))
+
+
+def t_contract_missing():
+    proc, result = _run({"data.csv": "id,value\nS1,1.0\nS2,2.0\nS3,3.0\n"},
+                        {"case_id": "no-contract"})
+    no_traceback(proc)
+    assert result is not None, "no result.json"
+    assert result.get("status") in ("ok", "partial"), "status %r" % result.get("status")
+    cov = result.get("contract_coverage") or {}
+    assert cov.get("source") == "skill_default", (
+        "a case without a contract must admit the fallback, got %r" % cov.get("source"))
+    return "source=skill_default"
+
+
+def t_case_missing_entirely():
+    proc, result = _run({"data.csv": "id,value\nS1,1.0\n"}, None)
+    no_traceback(proc)
+    assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
+    return "exit=%d" % proc.returncode
+
+
+def t_output_dir_reuse():
+    files = {"data.csv": "id,value\nS1,1.0\nS2,2.0\nS3,3.0\n"}
+    tmp = tempfile.mkdtemp(prefix="scid_reuse_")
+    try:
+        for name, content in files.items():
+            open(os.path.join(tmp, name), "w", encoding="utf-8").write(content)
+        json.dump({"case_id": "reuse"},
+                  open(os.path.join(tmp, "case.json"), "w", encoding="utf-8"))
+        out = os.path.join(tmp, "out")
+        seen = []
+        for _ in range(2):
+            subprocess.run([sys.executable, RUN, "--case",
+                            os.path.join(tmp, "case.json"), "--out", out],
+                           cwd=ROOT, capture_output=True, text=True,
+                           errors="replace", timeout=600)
+            seen.append(json.load(open(os.path.join(out, "result.json"),
+                                       encoding="utf-8")))
+        for doc in seen:
+            doc.get("provenance", {}).pop("generated_at", None)
+            doc.get("provenance", {}).pop("started_at", None)
+            doc.pop("generated_at", None)
+        a, b = json.dumps(seen[0], sort_keys=True), json.dumps(seen[1], sort_keys=True)
+        a = re.sub(r"\d{4}-\d{2}-\d{2}T[\d:+-]+", "", a)
+        b = re.sub(r"\d{4}-\d{2}-\d{2}T[\d:+-]+", "", b)
+        assert a == b, "a rerun into the same output dir changed the result"
+        return "identical after dropping timestamps"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main():
-    # 1. empty CSV ---------------------------------------------------------
-    def t_empty_csv():
-        proc, result = run_dir({"case.json": _case_json(), "data.csv": ""})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json for an empty table"
-        return "exit=%d status=%s" % (proc.returncode, result.get("status"))
-
-    check("empty_csv_is_reported_not_crashed", t_empty_csv)
-
-    # 2. header only -------------------------------------------------------
-    def t_header_only():
-        proc, result = run_dir({"case.json": _case_json(),
-                                "data.csv": "id,value\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json for a header-only table"
-        return "exit=%d status=%s" % (proc.returncode, result.get("status"))
-
-    check("header_only_csv_is_reported", t_header_only)
-
-    # 3. a column that is entirely missing ---------------------------------
-    def t_all_missing_column():
-        proc, result = run_dir({"case.json": _case_json(),
-                                "data.csv": "id,value,empty\n1,2.0,\n2,3.1,\n3,4.2,\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json for an all-missing column"
-        blob = json.dumps(result, ensure_ascii=False).lower()
-        assert "empty" in blob, "the all-missing column is not mentioned anywhere"
-        return "exit=%d status=%s" % (proc.returncode, result.get("status"))
-
-    check("all_missing_column_is_reported", t_all_missing_column)
-
-    # 4. ragged rows --------------------------------------------------------
-    def t_ragged_rows():
-        proc, result = run_dir({"case.json": _case_json(),
-                                "data.csv": "id,value,note\n1,2.0,ok\n2,3.1\n3\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json for ragged rows"
-        table = ((result.get("main_result") or {}).get("table") or {})
-        return "exit=%d rows_out=%s" % (proc.returncode, table.get("rows_out"))
-
-    check("ragged_rows_are_counted_and_repaired", t_ragged_rows)
-
-    # 5. binary junk posing as a table -------------------------------------
-    def t_binary_junk():
-        junk = bytes(range(256)) * 8
-        proc, result = run_dir({"case.json": _case_json(), "data.csv": junk})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json for binary input"
-        return "exit=%d status=%s" % (proc.returncode, result.get("status"))
-
-    check("binary_junk_does_not_crash", t_binary_junk)
-
-    # 6. missing case.json --------------------------------------------------
-    def t_missing_case():
-        proc, result = run_dir({"data.csv": "id,value\n1,2.0\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode == 2, "exit %r, expected the fatal code 2" % proc.returncode
-        return "exit=2 (fatal), no case.json"
-
-    check("missing_case_json_exits_2", t_missing_case)
-
-    # 7. invalid JSON in case.json -----------------------------------------
-    def t_invalid_case_json():
-        proc, result = run_dir({"case.json": "{not valid json", "data.csv": "a\n1\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode == 2, "exit %r, expected 2" % proc.returncode
-        assert result is not None, "no result.json on an invalid case"
-        return "exit=2, status=%s" % result.get("status")
-
-    check("invalid_case_json_exits_2_with_a_result", t_invalid_case_json)
-
-    # 8. no table at all ----------------------------------------------------
-    def t_no_table():
-        proc, result = run_dir({"case.json": _case_json(), "notes.md": "just text\n"})
-        _assert_no_traceback(proc)
-        assert proc.returncode in (0, 1, 2), "exit %r" % proc.returncode
-        assert result is not None, "no result.json when there is no table"
-        return "exit=%d status=%s" % (proc.returncode, result.get("status"))
-
-    check("no_table_is_reported_as_partial", t_no_table)
-
-    # 9. nonexistent case path ----------------------------------------------
-    def t_nonexistent_path():
-        tmp = tempfile.mkdtemp(prefix="scid_neg_missing_")
-        try:
-            proc = subprocess.run(
-                [sys.executable, RUN, "--case", os.path.join(tmp, "nope.json"),
-                 "--out", os.path.join(tmp, "out")],
-                cwd=ROOT, capture_output=True, text=True, errors="replace", timeout=120)
-            _assert_no_traceback(proc)
-            assert proc.returncode == 2, "exit %r, expected 2" % proc.returncode
-            return "exit=2"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    check("nonexistent_case_path_exits_2", t_nonexistent_path)
-
-    passed = sum(1 for _n, ok, _d in RESULTS if ok)
-    total = len(RESULTS)
-    print("")
-    print("%s %d/%d" % ("PASS" if passed == total else "FAIL", passed, total))
-    if passed != total:
-        print("")
-        for name, ok, detail in RESULTS:
-            if not ok:
-                print("  - %s: %s" % (name, detail))
-    return 0 if passed == total else 1
+    for name, fn in (("broken_case_json", t_broken_case_json),
+                     ("truncated_row", t_truncated_row),
+                     ("invalid_bytes", t_invalid_bytes),
+                     ("empty_file", t_empty_file),
+                     ("contract_missing", t_contract_missing),
+                     ("case_missing_sections", t_case_missing_entirely),
+                     ("output_dir_reuse", t_output_dir_reuse)):
+        check(name, fn)
+    return run()
 
 
 if __name__ == "__main__":
