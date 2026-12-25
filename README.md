@@ -38,6 +38,7 @@ python tests/test_pipeline.py      # 端到端：3 个 fixture，覆盖编码/�
 python tests/inject_contract.py    # 契约注入：证明字段是读来的，不是写死的
 python tests/test_stats_core.py    # 统计引擎：分布函数精度 + 统计正确性
 python tests/test_svgplot.py       # 图件引擎：SVG 结构 + 可渲染性
+python tests/test_negative.py      # 故障注入：坏 case.json、截断行、非法字节、输出目录复用
 ```
 
 全部 `PASS` 才返回 0，可直接当 CI 闸门。
@@ -82,47 +83,62 @@ provenance.json      输入哈希、编码判定、随机种子、环境
 
 ## 与基线的对照
 
-`benchmark/compare.py` 在同样的 fixture 上跑**三个条件**——**naive 基线**（丢含空行、只删整行相同、不用字典、手抄报告）、**强基线**（合格通用 Agent：pandas 默认流程 + 中位数填补 + 删整行重复 + 字典范围过滤 + IQR 异常 + 一个 Welch t 检验，不含领域规则）与**本 Skill**——用同一套检查器打分。
-
 ```bash
-python benchmark/compare.py --json benchmark/results.json
+python benchmark/compare.py --evidence
 ```
 
-实测（`benchmark/results.json`，由该命令生成、未手工编辑）：
+四档条件、同一检查器（naive / middle / strong / 本 Skill）：
 
-| fixture | naive 基线 | 强基线（pandas） | 本 Skill | 该项在本案例的范围内 |
-|-|-|-|-|-|
-| case_a（清洗） | 0 | 1 | 6 | 6 |
-| case_b（统计） | 0 | 0 | 5 | 5 |
-| case_c（存储故障） | 0 | 1 | 5 | 5 |
-| case_d（混合单位） | 0 | 1 | 6 | 6 |
-| **合计** | **0** | **3** | **22** | **22** |
+| fixture | naive | middle | strong | skill | 范围内 |
+|-|-|-|-|-|-|
+| case_a | 0 | 2 | 1 | 6 | 6 |
+| case_b | 0 | 0 | 0 | 5 | 5 |
+| case_c | 0 | 0 | 1 | 5 | 5 |
+| case_d | 0 | 2 | 1 | 10 | 10 |
+| **合计** | **0** | **4** | **3** | **26** | **26** |
 
-强基线不是稻草人：它读得懂 CSV、会算均值标准差、会做 Welch t 检验、会用字典的合法范围过滤。它拿到的 3 分正好说明「通用合格流程能做到的东西」；剩下的差距（缺失三态、可逆单位换算、契约、假设检验与多重校正、报告数字回查）才是本 Skill 的领域贡献。
-
-每个 fixture 只覆盖它被设计来覆盖的故障族：清洗案例不含统计推断，统计案例没有哨兵与检出限。范围外的行为标为 out-of-scope，不计入——把案例里不存在的故障算作 miss 只会虚增差距。
-
-这只是**清洗行为清单**，不是评分模型；三个条件都在作者自写的 fixture 上运行，不是组织方的固定案例。它的价值在于可复跑——任何人重跑这条命令都会得到同一张表。
+`middle` 读字典与契约但只用弱规则，用来排除「增益靠 naive 必败」的质疑；`strong` 是合格通用
+pandas 流程。真实数据运行（UCI Wine）与稳定性实测在同一命令生成的 `benchmark/evidence/runs.md` 里。
 
 ---
 
-## 目录
+## 集成到其他项目（30 行示例）
 
+本 Skill 是一个普通 Python 包：`scripts/` 放到目标项目的任意位置，调用 `run.py` 即可。
+不需要安装、不需要联网、没有随机性。
+
+```python
+# 在别的项目里调用：把一份脏表做成可复核结果
+import json, subprocess, sys, pathlib
+
+SKILL = pathlib.Path("vendor/scidata")          # 本包的根目录
+case = {
+    "case_id": "my-project-001",
+    "output_contract": {"required_fields":
+                        ["case_id", "status", "main_result", "uncertainty"]},
+    "key_fields": ["sample_id"],                # 主键；不确定就省略，让 Skill 自己判断
+}
+pathlib.Path("input").mkdir(exist_ok=True)
+pathlib.Path("input/case.json").write_text(json.dumps(case), "utf-8")
+
+proc = subprocess.run(
+    [sys.executable, str(SKILL / "scripts/run.py"),
+     "--case", "input/case.json", "--out", "output"],
+    capture_output=True, text=True)
+print(proc.returncode)                          # 0 完整 / 1 部分 / 2 致命
+result = json.loads(pathlib.Path("output/result.json").read_text("utf-8"))
+print(result["status"], result["contract_coverage"]["all_present"])
 ```
-SKILL.md                  Agent 入口（含完整规则与限制）
-README.md                 本文件
-INTERFACE.md              模块间接口契约
-SUBMISSION.md             好任务 / 好作品 / 好效果
-GITHUB_URL.txt            公开仓库链接
-VERSION
-scripts/run.py            命令行入口
-scripts/scid/             引擎（contract / io / clean / stats_core / svgplot / analyze / report）
-tests/                    自测脚本与 fixture 案例
-benchmark/                对照脚本与结果
+
+作为 Agent 的 Skill 使用（例如在本仓库的 agent preset 里）：
+
+```yaml
+skills:
+  - path: vendor/scidata/SKILL.md      # 入口即 SKILL.md，frontmatter 已含 name/description
 ```
 
----
+数据字典可选。没有字典时，单位与合法范围会从表格自带的 `unit` 列和取值分布推断，
+并把推断记进 `uncertainty`；有字典时以字典为准（两者冲突时保留字典值并记录冲突）。
 
-## 环境
-
-Python 3.9+。Windows / Linux / macOS 均可。UTF-8 输出已处理（Windows 下不依赖代码页）。
+**最小验收**：`python tests/test_pipeline.py` 与 `python tests/inject_contract.py`
+全绿，即说明这个包在目标机器上可以正常工作。
