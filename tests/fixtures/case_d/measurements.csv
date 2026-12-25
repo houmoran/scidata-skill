@@ -16,3 +16,5 @@ W-14,groundwater,<0.001,mg/L,below detection limit
 W-15,surface,,mg/L,blank cell
 W-16,wastewater,0.018,g/L,unit differs from its neighbours
 W-17,groundwater,80,mg/L,above the dictionary maximum
+w-01 ,groundwater,12.4,mg/L,re-entered from the field sheet
+W-05,GROUNDWATER ,15.1, mg/L,duplicate of W-05
