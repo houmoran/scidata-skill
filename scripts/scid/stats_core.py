@@ -436,9 +436,23 @@ def _clean(values):
 
 
 def _binomial_median_interval(n, alpha=0.05):
-    """Order-statistic rank bounds for the median, exact binomial inversion."""
+    """Order-statistic rank bounds for the median.
+
+    Below n=100 the exact binomial inversion is used; above it the normal
+    approximation ``n/2 +/- z*sqrt(n)/2`` is, because the binomial pmf underflows
+    (``0.5**n`` becomes 0.0) and the exact loop then walks off the end of the
+    sample.  The caller clamps the ranks into ``[1, n]`` as a second guard.
+    """
     if n < 6:
         return None
+    if n > 100:
+        z = norm_ppf(1.0 - alpha / 2.0)
+        half = z * math.sqrt(n) / 2.0
+        lo_rank = int(math.floor(n / 2.0 - half)) + 1
+        hi_rank = int(math.ceil(n / 2.0 + half)) + 1
+        lo_rank = max(1, min(n, lo_rank))
+        hi_rank = max(lo_rank, min(n, hi_rank))
+        return (lo_rank, hi_rank) if hi_rank > lo_rank else None
     probs = [0.5 ** n]
     for k in range(1, n + 1):
         probs.append(probs[-1] * (n - k + 1) / k)
@@ -456,8 +470,8 @@ def _binomial_median_interval(n, alpha=0.05):
         if cdf >= 1.0 - alpha / 2.0:
             k_hi = k
             break
-    lo_rank = k_lo + 1
-    hi_rank = k_hi + 1
+    lo_rank = max(1, min(n, k_lo + 1))
+    hi_rank = max(lo_rank, min(n, k_hi + 1))
     if hi_rank <= lo_rank:
         return None
     return lo_rank, hi_rank
@@ -524,7 +538,11 @@ def describe(values, *, unit=None):
     ranks = _binomial_median_interval(n)
     if ranks is not None:
         lo_rank, hi_rank = ranks
-        out["ci95_median"] = [ordered[lo_rank - 1], ordered[hi_rank - 1]]
+        # Clamp: a rank off the end of the sample is a bug in the rank formula, and
+        # it must never turn a descriptive statistic into a crash.
+        lo_idx = max(0, min(n - 1, lo_rank - 1))
+        hi_idx = max(lo_idx, min(n - 1, hi_rank - 1))
+        out["ci95_median"] = [ordered[lo_idx], ordered[hi_idx]]
     if n < 2:
         out["status"] = "insufficient_data"
         out["note"] = ("n=1: a spread, an interval or a shape statistic needs at least "
