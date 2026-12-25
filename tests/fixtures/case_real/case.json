@@ -1,0 +1,18 @@
+{
+ "case_id": "real-uci-wine-visualization",
+ "title": "UCI Wine data: which cultivar-specific measurement separates the classes, and one publication figure for it",
+ "output_contract": {
+  "required_fields": [
+   "case_id",
+   "status",
+   "main_result",
+   "figures",
+   "rendering",
+   "sources",
+   "evidence",
+   "uncertainty",
+   "provenance"
+  ]
+ },
+ "key_fields": ["cultivar"]
+}
