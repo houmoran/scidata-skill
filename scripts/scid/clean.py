@@ -340,6 +340,16 @@ def _quantile(sorted_values, p):
     return float(sorted_values[lo] + (h - lo) * (sorted_values[hi] - sorted_values[lo]))
 
 
+def _repeats_every_level(nums, min_repeats=3):
+    """True when every distinct value occurs at least ``min_repeats`` times."""
+    if not nums:
+        return False
+    counts = {}
+    for v in nums:
+        counts[v] = counts.get(v, 0) + 1
+    return all(c >= min_repeats for c in counts.values())
+
+
 def profile_field(values, *, field="", declared_unit=None, dictionary_entry=None):
     """Profile one column: kind, coverage, distribution shape and unit evidence."""
     parsed = list(values)
@@ -392,8 +402,28 @@ def profile_field(values, *, field="", declared_unit=None, dictionary_entry=None
         out["physical_max"] = float(hi) if hi not in (None, "") else None
     except (TypeError, ValueError):
         out["physical_max"] = None
-    if out["is_integer_like"] and out["n_distinct"] <= 2:
+    # A dictionary role of covariate/group settles the question: such a field labels
+    # records even when its labels happen to be integers (``cultivar`` = 1/2/3), and
+    # treating it as a measurement would put it in a histogram and drop it from the
+    # grouping that the analysis needs.
+    role = str((entry or {}).get("role") or "").lower() if isinstance(entry, dict) else ""
+    # ``covariate`` says "not the primary measure", not "a group label".  An age, for
+    # example, is a covariate that stays a measurement; only a covariate with very
+    # few distinct values acts as a grouping.  The explicit group roles are taken at
+    # their word.
+    if role in ("group", "grouping", "factor", "label", "category", "categorical"):
+        out["kind"] = "group_label"
+    elif role in ("covariate", "outcome") and out["n_distinct"] <= 6 and \
+            len(nums) >= 3 * out["n_distinct"]:
+        out["kind"] = "group_label"
+    elif out["is_integer_like"] and out["n_distinct"] <= 2:
         out["kind"] = "binary_or_flag"
+    elif out["n_distinct"] <= 12 and len(nums) >= 3 * out["n_distinct"] and \
+            _repeats_every_level(nums):
+        # Few distinct integers with several repeats each: a level code, not a count.
+        # The repeat test matters: ``age`` also has few distinct small integers but it
+        # is a measurement, and labelling it a category removed it from the correlation.
+        out["kind"] = "count_or_category"
     elif out["is_integer_like"] and out["n_distinct"] <= max(10, int(0.05 * len(nums))):
         out["kind"] = "count_or_category"
     else:
@@ -919,12 +949,8 @@ def clean_table(load, *, dictionary=None, workorder=None, key_fields=None):
             parsed.append({"raw": raw, "value": num, "kind": kind, "note": note})
         parsed_columns[col] = parsed
         numeric_like = any(p["kind"] == "number" for p in parsed)
-
-        # ---- units first -------------------------------------------------
-        # A unit conversion changes the numeric value, so it must run before the
-        # profile is computed and before any bound is compared: the dictionary's
-        # physical limits are stated in the canonical unit, and comparing an
-        # unconverted value with a canonical bound would flag real observations.
+        # Units convert before profiling: the dictionary's bounds are written in the
+        # canonical unit, so an unconverted value compared with them is a false flag.
         unit = str(declared_unit or "").strip()
         if numeric_like:
             if not unit:
@@ -932,42 +958,28 @@ def clean_table(load, *, dictionary=None, workorder=None, key_fields=None):
             dim_name = _dimension_of(unit) if unit else None
             if dim_name:
                 canonical = UNIT_FACTORS[dim_name]["canonical"]
-                before_values = [p.get("value") for p in parsed]
+                before = [p.get("value") for p in parsed]
                 conv = _resolve_units(parsed, rows, col, unit, dim_name, canonical,
                                       uncertainty)
                 unit_report[col] = conv
                 if conv.get("converted_rows"):
-                    log.add(
-                        kind="unit_conversion",
-                        field=col,
-                        affected_rows=conv["converted_rows"],
-                        before={str(i): "%s %s" % (before_values[i],
-                                                   conv["row_units"][i])
-                                for i in conv["converted_rows"]},
-                        after={"to_unit": conv["to_unit"],
-                               "factors": conv.get("factors")},
-                        rule="per-row unit conversion to the canonical unit",
-                        rationale=conv["note"],
-                        reversible=True,
-                    )
-                    # A converted number keeps its old unit label until the label is
-                    # updated too -- a reader would then take mg/L for ng/mL. The unit
-                    # column follows the value; the original unit stays in
-                    # change_log["before"] and in unit_report["row_units"].
+                    log.add(kind="unit_conversion", field=col,
+                            affected_rows=conv["converted_rows"],
+                            before={str(i): "%s %s" % (before[i],
+                                                       conv["row_units"][i])
+                                    for i in conv["converted_rows"]},
+                            after={"to_unit": conv["to_unit"],
+                                   "factors": conv.get("factors")},
+                            rule="per-row unit conversion to the canonical unit",
+                            rationale=conv["note"], reversible=True)
                     ucol = conv.get("unit_column")
                     if ucol:
                         for i in conv["converted_rows"]:
                             if i < len(rows) and ucol in rows[i]:
                                 rows[i][ucol] = conv["to_unit"]
-            elif unit and _LOOKS_LIKE_A_UNIT.search(unit):
-                uncertainty.append(
-                    "field %r declares unit %r which is not in the conversion table; "
-                    "values are reported in the source unit" % (col, unit))
 
         profile = profile_field(parsed, field=col, declared_unit=declared_unit,
                                dictionary_entry=entry)
-        if numeric_like and not declared_unit and unit:
-            profile["unit_from"] = "table unit column"
         field_reports[col] = profile
         # A field with no numeric observations at all is a text/categorical column.
         # Running missing-value and outlier machinery over it would produce noise in
@@ -1029,6 +1041,42 @@ def clean_table(load, *, dictionary=None, workorder=None, key_fields=None):
                 rationale=outl["decision"]["rationale"],
                 reversible=True,
             )
+        elif unit and _COLUMN_IS_UNIT_NAME.match(col):
+            # a column that *holds* unit strings, not a measurement with a unit
+            unit_report[col] = {
+                "field": col,
+                "from_unit": unit,
+                "to_unit": None,
+                "factor": None,
+                "converted_rows": [],
+                "mapping": {},
+                "reversible": True,
+                "note": (
+                    "this column carries unit strings for other fields, not "
+                    "measurements; no conversion is applied to it"
+                ),
+                "status": "not_applicable",
+            }
+        elif unit and _LOOKS_LIKE_A_UNIT.search(unit):
+            uncertainty.append(
+                "field %r declares unit %r which is not in the conversion table; "
+                "values are reported in the source unit" % (col, unit)
+            )
+
+    # A caller-supplied key must still pass the record test: a case file that names
+    # a grouping label as its key would collapse the table to one row per group.
+    # Rejecting it here keeps a bad hint from silently destroying the data.
+    if key_fields:
+        key_fields = [k for k in key_fields if k in columns]
+        bad = [k for k in key_fields if _is_level_label(k, rows, dictionary)]
+        if bad:
+            uncertainty.append(
+                "the case named %r as the key, but that column is a group label "
+                "(%d distinct values across %d rows); it was rejected as a key so "
+                "the table keeps one row per record"
+                % (", ".join(bad), len({str(r.get(bad[0], "")).strip() for r in rows}),
+                   len(rows)))
+            key_fields = [k for k in key_fields if k not in bad]
     key_fields = key_fields or _infer_keys(columns, rows, dictionary)
     dupes = find_duplicates(rows, key_fields) if key_fields else {
         "groups": [], "n_groups": 0, "n_rows_affected": 0,
@@ -1161,60 +1209,124 @@ def _looks_numeric(value):
     return kind == "number" and num is not None
 
 
+def _is_level_label(col, rows, dictionary):
+    """True when a column labels groups (few distinct values, many repeats)."""
+    entry = _dict_entry(dictionary, col)
+    role = str((entry or {}).get("role") or "").lower() if isinstance(entry, dict) else ""
+    if role in ("covariate", "group", "grouping", "factor", "label", "category",
+                "categorical", "outcome"):
+        return True
+    vals = [str(r.get(col, "")).strip() for r in rows if str(r.get(col, "")).strip()]
+    if not vals:
+        return False
+    distinct = len({v.lower() for v in vals})
+    if len(vals) >= 12 and distinct <= 12:
+        return True
+    return distinct / float(len(vals)) < 0.5
+
+
 def _infer_keys(columns, rows, dictionary):
-    """Find candidate key columns: declared, name-matched, or evidence-based.
+    """Find candidate key columns for duplicate detection.
 
-    The name pattern is only one route.  A column whose values are mostly distinct
-    and whose name says "identifier" is a key; but a Chinese export may name it
-    样品编号 with no Latin hint at all, so a value-shape route is tried too: a column
-    with all-distinct short text values and a name that looks like a label column is
-    a better key than any measurement.
+    A key must identify a *record*.  A column that merely labels a group --
+    ``cultivar``, ``arm``, ``sex`` -- repeats by design, and treating one as a key
+    silently collapses the whole table down to one row per group.  So a candidate
+    must (a) not be declared as a covariate/group in the dictionary, (b) not look
+    like a level label, and (c) be near-unique (>= 95% distinct) once candidates of
+    that shape exist.  When nothing qualifies, no key is returned and duplicate
+    detection is skipped with a stated reason rather than guessing.
     """
-    keys = []
     if not rows:
-        return keys
+        return []
 
-    def non_empty(col):
-        return [str(r.get(col, "")).strip() for r in rows
-                if str(r.get(col, "")).strip()]
+    def values_of(col):
+        return [str(r.get(col, "")).strip() for r in rows if str(r.get(col, "")).strip()]
 
-    for col in columns:
+    def declared(col):
         entry = _dict_entry(dictionary, col)
-        if isinstance(entry, dict):
-            role = str(entry.get("role") or entry.get("type") or "").lower()
-            if role in ("key", "id", "primary_key", "identifier", "sample_id"):
-                keys.append(col)
-                continue
+        return entry if isinstance(entry, dict) else {}
+
+    def is_group_role(col):
+        role = str(declared(col).get("role") or "").lower()
+        return role in ("covariate", "group", "grouping", "factor", "label",
+                        "category", "categorical", "outcome")
+
+    def looks_like_label(col):
         low = col.lower()
-        if re.search(r"(^|_)(id|key|code|sample|specimen|subject|patient|barcode)(_|$)",
-                     low):
-            values = non_empty(col)
-            if not values:
-                continue
-            distinct = len(set(v.lower() for v in values))
-            if distinct < len(values):
-                keys.append(col)
+        if re.search(r"(group|arm|cultivar|class|category|label|type|sex|site|"
+                     r"batch|treat|level|组|类别|分组|品种)", low):
+            return True
+        vals = values_of(col)
+        if not vals:
+            return False
+        # <= 12 distinct values across many rows is a level label, not an identifier.
+        distinct = len(set(v.lower() for v in vals))
+        return len(vals) >= 12 and distinct <= 12
+
+    def near_unique(col):
+        """An identifier is mostly distinct; on a small table a few repeats are the
+        very thing duplicate detection exists to find, so the bar is lower there."""
+        vals = values_of(col)
+        if len(vals) < max(3, len(rows) // 2):
+            return False
+        distinct = len(set(v.lower() for v in vals))
+        if distinct < 2:
+            return False
+        avg_len = sum(len(v) for v in vals) / float(len(vals))
+        if avg_len > 32:
+            return False
+        ratio = distinct / float(len(vals))
+        if len(vals) < 30:
+            return ratio >= 0.6 and distinct >= 0.5 * len(vals)
+        return ratio >= 0.95
+
+    # 1. declared keys in the dictionary win, but never a group role.
+    keys = []
+    for col in columns:
+        entry = declared(col)
+        role = str(entry.get("role") or entry.get("type") or "").lower()
+        if role in ("key", "id", "primary_key", "identifier", "sample_id"):
+            keys.append(col)
     if keys:
         return keys
-    # No name matched.  Fall back to value shape: a column of short, mostly distinct
-    # strings is an identifier, not a measurement or a level label.
+
+    # 2. a name that says identifier, provided the values really identify rows.
+    named = []
+    for col in columns:
+        if is_group_role(col) or looks_like_label(col):
+            continue
+        if re.search(r"(^|_)(id|key|code|sample|specimen|subject|patient|barcode)"
+                     r"(_|$)", col.lower()) and near_unique(col):
+            named.append(col)
+    if named:
+        return named
+
+    # 3. value shape: short, distinct, non-numeric strings that are not labels.
     candidates = []
     for col in columns:
-        values = non_empty(col)
-        if len(values) < max(3, len(rows) // 2):
+        if col in named or is_group_role(col) or looks_like_label(col):
             continue
-        distinct = len(set(v.lower() for v in values))
+        vals = values_of(col)
+        if len(vals) < max(3, len(rows) // 2):
+            continue
+        distinct = len(set(v.lower() for v in vals))
         if distinct < 2:
             continue
-        avg_len = sum(len(v) for v in values) / float(len(values))
-        numeric = sum(1 for v in values if _looks_numeric(v))
-        if numeric > 0.8 * len(values) or avg_len > 24:
+        avg_len = sum(len(v) for v in vals) / float(len(vals))
+        numeric = sum(1 for v in vals if _looks_numeric(v))
+        if numeric > 0.8 * len(vals) or avg_len > 32:
             continue
-        candidates.append((distinct / float(len(values)), len(values), col))
+        candidates.append((distinct / float(len(vals)), col))
     candidates.sort(reverse=True)
-    if candidates and candidates[0][0] >= 0.6:
-        return [candidates[0][2]]
-    return keys
+    if not candidates:
+        return []
+    best = candidates[0][0]
+    # Same reasoning as near_unique: a small table's key legitimately repeats.
+    if len(rows) < 30 and best >= 0.5:
+        return [candidates[0][1]]
+    if best >= 0.95:
+        return [candidates[0][1]]
+    return []
 
 
 def _materialise(rows, parsed_columns, field_reports, missing_report, dupes,
