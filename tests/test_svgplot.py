@@ -19,20 +19,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 from scid import svgplot as sp  # noqa: E402
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
-RESULTS = []
-
-
-def check(name, fn):
-    try:
-        detail = fn()
-        RESULTS.append((name, True, detail or ""))
-        print("PASS %s%s" % (name, (" -- " + str(detail)) if detail else ""))
-    except AssertionError as exc:
-        RESULTS.append((name, False, str(exc)))
-        print("FAIL %s: %s" % (name, exc))
-    except Exception as exc:  # noqa: BLE001
-        RESULTS.append((name, False, "%s: %s" % (type(exc).__name__, exc)))
-        print("FAIL %s: %s: %s" % (name, type(exc).__name__, exc))
+from runner import check, run  # noqa: E402
 
 
 def parse(svg, label=""):
@@ -504,16 +491,7 @@ def main():
     ]:
         check(fn.__name__[2:], fn)
 
-    passed = sum(1 for _n, ok, _d in RESULTS if ok)
-    total = len(RESULTS)
-    print("")
-    print("%s %d/%d" % ("PASS" if passed == total else "FAIL", passed, total))
-    if passed != total:
-        print("")
-        for name, ok, detail in RESULTS:
-            if not ok:
-                print("  - %s: %s" % (name, detail))
-    return 0 if passed == total else 1
+    return run()
 
 
 if __name__ == "__main__":
