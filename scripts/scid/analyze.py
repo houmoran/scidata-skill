@@ -107,6 +107,12 @@ def detect_question(case, workorder_text, columns, field_reports):
     evidence = []
     lowered = (workorder_text or "").lower()
     rows = case.get("_rows") or []
+    # A group label is not a measurement even when its labels are integers, so it is
+    # kept out of the value fields and offered to the grouping search instead.
+    group_labels = [c for c, p in field_reports.items()
+                    if p.get("kind") == "group_label"]
+    # Every numeric field except a group label is a value field; narrowing this to
+    # "continuous" alone dropped count-like columns out of correlation and comparison.
     value_fields = [
         c for c, p in field_reports.items()
         if p.get("kind") in ("continuous", "count_or_category")
@@ -130,15 +136,22 @@ def detect_question(case, workorder_text, columns, field_reports):
     # column visible: its profile carries no numeric distribution at all.
     candidates = []
     for col in columns:
-        if col in value_fields:
+        if col in value_fields and col not in group_labels:
             continue
         seen = distinct_values(col)
         n_distinct = len(seen)
         if not 2 <= n_distinct <= 12:
             continue
+        if col in group_labels:
+            # A declared label column is a grouping candidate by definition; score it
+            # above an undeclared column that merely looks like one.
+            repeated = sum(1 for v in seen.values() if v > 1)
+            candidates.append(((True, -n_distinct, 1), col, n_distinct,
+                               len(seen), repeated))
+            continue
         # A grouping column's levels repeat; an identifier's do not.
         repeated = sum(1 for v in seen.values() if v > 1)
-        score = (repeated > 0, -n_distinct)
+        score = (repeated > 0, -n_distinct, 0)
         candidates.append((score, col, n_distinct, len(seen), repeated))
     # Prefer a column the workorder names, then one with repeated levels.
     for score, col, n_distinct, n_levels, repeated in sorted(candidates, reverse=True):
