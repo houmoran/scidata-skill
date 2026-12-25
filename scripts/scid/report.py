@@ -69,7 +69,12 @@ def number_ledger(result):
         elif isinstance(node, bool):
             ledger[prefix] = node
         elif isinstance(node, (int, float)):
-            ledger[prefix] = float(node)
+            value = float(node)
+            # NaN and the infinities cannot be quoted in prose, and int() on an
+            # infinity raises; they are kept out of the ledger rather than allowed
+            # to break the consistency check.
+            if value == value and value not in (float("inf"), float("-inf")):
+                ledger[prefix] = value
         elif isinstance(node, str):
             ledger[prefix] = node
 
@@ -129,7 +134,9 @@ def verify_numbers(markdown, result, *, allowed_literals=None):
             for sig in (2, 3, 4, 5, 6):
                 values.add(_fmt(value, sig))
             values.add(("%g" % value))
-            values.add(str(int(value)) if abs(value - int(value)) < 1e-12 else None)
+            if value == value and value not in (float("inf"), float("-inf")) \
+                    and abs(value - round(value)) < 1e-12:
+                values.add(str(int(round(value))))
             # A ratio rendered as a percentage is the same quantity, so register the
             # percent spelling too. Without this, a faithful "5.6%" would be judged
             # unsupported because the table stores 0.0555.
