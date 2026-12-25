@@ -601,7 +601,7 @@ def read_dictionary(path):
     return entries, {"path": os.path.abspath(path), "entries": len(entries), "notes": notes}
 
 
-def discover_inputs(input_dir, case=None):
+def discover_inputs(input_dir, case=None, exclude=None):
     """Inventory every provided file, classifying it by role.
 
     Returns ``{files, tables, dictionaries, workorders, databases, papers,
@@ -614,10 +614,22 @@ def discover_inputs(input_dir, case=None):
     table.
     """
     files = []
+    # An output directory that happens to sit inside the input directory is not an
+    # input: without this the second run would read the first run's own products and
+    # never be reproducible.
+    skip = set()
+    for path in (exclude or []):
+        if path:
+            skip.add(os.path.normcase(os.path.abspath(path)))
     for root, dirs, names in os.walk(input_dir):
-        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")
+                   and os.path.normcase(os.path.abspath(os.path.join(root, d))) not in skip]
+        if os.path.normcase(os.path.abspath(root)) in skip:
+            continue
         for name in sorted(names):
             full = os.path.join(root, name)
+            if os.path.normcase(os.path.dirname(os.path.abspath(full))) in skip:
+                continue
             rel = os.path.relpath(full, input_dir).replace("\\", "/")
             files.append({
                 "path": full,
