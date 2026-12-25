@@ -58,7 +58,9 @@ except Exception as _exc:  # pragma: no cover
 
 __all__ = ["main", "run_case", "find_case_file"]
 
-VERSION = "1.0.0"
+#: Directories that are this run's own output and must not be read as input.
+EXCLUDE_DIRS = []
+VERSION = "2.0.0"
 
 
 def log(lines, message):
@@ -182,10 +184,10 @@ def _collect_inputs(input_dir, case_path):
     ``case.json`` sits beside its CSVs.  Merging the two inventories (de-duplicated
     by absolute path) means neither layout is assumed.
     """
-    merged = _io.discover_inputs(input_dir, None)
+    merged = _io.discover_inputs(input_dir, None, exclude=EXCLUDE_DIRS)
     case_dir = os.path.dirname(os.path.abspath(case_path))
     if os.path.normcase(os.path.abspath(input_dir)) != os.path.normcase(case_dir):
-        other = _io.discover_inputs(case_dir, None)
+        other = _io.discover_inputs(case_dir, None, exclude=EXCLUDE_DIRS)
         seen = {os.path.normcase(f["path"]) for f in merged["files"]}
         extra_notes = []
         for meta in other["files"]:
@@ -285,6 +287,31 @@ def _load_primary_table(inputs, case):
     return None, attempts
 
 
+def _rank_comparisons(comps):
+    """Order comparisons by effect size, then by the corrected p value.
+
+    The primary figure is the one with the largest effect size; ties go to the
+    smaller Holm-adjusted p.  Only comparisons that already carry those numbers are
+    ranked, so the ordering adds no new statistic to the result.
+    """
+    def key(comp):
+        result = comp.get("result") or {}
+        effect = result.get("effect_size") or {}
+        value = effect.get("value")
+        try:
+            magnitude = abs(float(value)) if value is not None else -1.0
+        except (TypeError, ValueError):
+            magnitude = -1.0
+        adjusted = comp.get("p_adjusted")
+        try:
+            padj = float(adjusted) if adjusted is not None else 1.0
+        except (TypeError, ValueError):
+            padj = 1.0
+        return (-magnitude, padj, str(comp.get("value_field") or ""))
+
+    return sorted(comps, key=key)
+
+
 def _charts(cleaned, state, out_dir):
     """Draw the figures the analysis justifies, recording refusals."""
     figures = {}
@@ -294,7 +321,16 @@ def _charts(cleaned, state, out_dir):
     fig_dir = os.path.join(out_dir, "figures")
     os.makedirs(fig_dir, exist_ok=True)
     rendered = []
-    for comp in (state.get("comparisons") or []):
+    # Render every comparison, but rank them first.  A visualization case asks for
+    # one figure that carries the finding, not one figure per column: the ranking is
+    # computed from the effect size and the corrected p already in the result, so the
+    # choice is reproducible rather than a matter of taste.
+    comps = [c for c in (state.get("comparisons") or [])
+             if c.get("status") == "ok" and len(c.get("groups") or []) >= 2]
+    comps = _rank_comparisons(comps)
+    primary = comps[0].get("value_field") if comps else None
+    for comp in comps:
+        comp["_is_primary"] = (comp.get("value_field") == primary)
         if comp.get("status") != "ok":
             continue
         groups = [
@@ -306,7 +342,9 @@ def _charts(cleaned, state, out_dir):
             continue
         unit = comp.get("unit") or ""
         field = comp.get("value_field")
-        ylabel = "%s (%s)" % (field, unit) if unit else field
+        # The chart helper appends the unit itself, so only the bare name goes here;
+        # formatting it twice produced "flavanoids (AU) (AU)" on the axis.
+        ylabel = field
         foot = (
             "Boxes show the median, quartiles and 1.5x IQR whiskers; points beyond the "
             "whiskers are individual observations. n is printed under each box. "
@@ -338,7 +376,9 @@ def _charts(cleaned, state, out_dir):
         if len(values) < 3:
             continue
         unit = (desc[field].get("unit") or "")
-        ylabel = "%s (%s)" % (field, unit) if unit else field
+        # The chart helper appends the unit itself, so only the bare name goes here;
+        # formatting it twice produced "flavanoids (AU) (AU)" on the axis.
+        ylabel = field
         try:
             fig = _svgplot.histogram(
                 values, xlabel=ylabel, ylabel="count",
@@ -500,6 +540,10 @@ def run_case(case_path, out_dir, *, work_dir=None):
 
     input_dir = _input_dir(case, path)
     log(logs, "input dir: %s" % input_dir)
+    # Everything this run writes goes under out_dir; if out_dir sits inside the input
+    # tree (common when a case is run in place), it must be skipped or a second run
+    # would read the first run's products and stop being reproducible.
+    EXCLUDE_DIRS[:] = [os.path.abspath(out_dir)]
     inputs = _collect_inputs(input_dir, path)
     for meta in inputs["files"]:
         result["sources"].append({
@@ -748,21 +792,21 @@ def _faults(cleaned):
         })
     for field, conv in (cleaned.get("units") or {}).items():
         converted = len(conv.get("converted_rows") or [])
-        if conv.get("factors") and len(conv.get("factors") or {}) > 1:
+        factors = conv.get("factors") or {}
+        # Mixed units carry one factor per spelling instead of a single factor, and
+        # those are the cases the fault list has to expose.
+        if factors and len(factors) > 1 and converted:
             out.append({"field": field, "kind": "unit_conversion",
                         "from": conv.get("from_unit"), "to": conv.get("to_unit"),
-                        "factor": conv.get("factor"),
-                        "factors": conv.get("factors"),
+                        "factors": factors,
                         "inverse_factors": conv.get("inverse_factors"),
-                        "n": converted,
-                        "mapping": conv.get("mapping"),
+                        "n": converted, "mapping": conv.get("mapping"),
                         "note": conv.get("note")})
         elif conv.get("factor") and conv.get("factor") != 1.0 \
                 and conv.get("from_unit") != conv.get("to_unit"):
             out.append({"field": field, "kind": "unit_conversion",
                         "from": conv.get("from_unit"), "to": conv.get("to_unit"),
-                        "factor": conv.get("factor"),
-                        "n": converted,
+                        "factor": conv.get("factor"), "n": converted,
                         "note": conv.get("note")})
     return out
 
