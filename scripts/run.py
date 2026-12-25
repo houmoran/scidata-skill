@@ -479,6 +479,28 @@ def _fmt_p(x):
     return str(x)
 
 
+def _fatal(out_dir, result, logs, message):
+    """Record a fatal input problem and leave a diagnosable file beside the result.
+
+    Both early exits (no case file, unreadable case file) come through here so the
+    promise in SKILL.md -- a fatal run leaves ``run_error.json`` -- holds for every
+    fatal path, not only the unhandled-exception one.
+    """
+    log(logs, "FATAL: %s" % message)
+    result["status"] = "failed"
+    result["uncertainty"].append(message)
+    _write(out_dir, result, logs, None, None)
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "run_error.json"), "w", encoding="utf-8") as fh:
+            json.dump({"case_id": result.get("case_id"), "status": "failed",
+                       "error": message, "note": "fixed before any analysis ran"},
+                      fh, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+    return 2, result
+
+
 def run_case(case_path, out_dir, *, work_dir=None):
     """Execute the whole chain for one case.  Returns ``(exit_code, result)``."""
     started = time.time()
@@ -507,21 +529,13 @@ def run_case(case_path, out_dir, *, work_dir=None):
     try:
         path = find_case_file(case_path)
     except ValueError as exc:
-        log(logs, "FATAL: %s" % exc)
-        result["status"] = "failed"
-        result["uncertainty"].append(str(exc))
-        _write(out_dir, result, logs, None, None)
-        return 2, result
+        return _fatal(out_dir, result, logs, str(exc))
     log(logs, "case file: %s" % path)
 
     try:
         case, case_prov = _contract.load_case(path)
     except ValueError as exc:
-        log(logs, "FATAL: %s" % exc)
-        result["status"] = "failed"
-        result["uncertainty"].append(str(exc))
-        _write(out_dir, result, logs, None, None)
-        return 2, result
+        return _fatal(out_dir, result, logs, str(exc))
 
     result["case_id"] = (case.get("case_id") or case.get("id") or
                          case.get("caseId") or os.path.splitext(os.path.basename(path))[0])
@@ -948,6 +962,16 @@ def main(argv=None):
             }
             with open(os.path.join(out_dir, "result.json"), "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False, indent=1)
+            # A fatal run also leaves the traceback beside the outputs, because the
+            # result.json is the artifact a reader opens first and it is terse.
+            trace = traceback.format_exc()
+            with open(os.path.join(out_dir, "run_error.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump({"case_id": payload["case_id"], "status": "failed",
+                           "case_path": os.path.abspath(str(case_path)),
+                           "out_dir": os.path.abspath(out_dir),
+                           "traceback": trace[-8000:]}, fh, ensure_ascii=False,
+                          indent=1)
         except Exception:
             pass
         return 2
