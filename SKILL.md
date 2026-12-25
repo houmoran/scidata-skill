@@ -27,19 +27,26 @@ description: 面向科研数据的可复核分析 Skill。读取平台下发的 
 
 ## 2. 调用方式
 
-平台在 `/input/case.json` 下发案例，在 `/input/` 提供材料。Skill 以一条命令跑完：
+平台在 `/input/case.json` 下发案例，在 `/input/` 提供材料；本 Skill 装在 `/skills/weekly-skill`。
+**用绝对路径调用**——工作目录（cwd）通常是 `/app/work`，相对路径 `scripts/run.py` 在那里并不存在：
 
 ```bash
-python scripts/run.py --case /input/case.json --out /app/output
+python /skills/weekly-skill/scripts/run.py --case /input/case.json --out /app/output
 ```
 
-也可以直接指向目录：
+不知道安装位置时，先用 `SKILL.md` 的所在目录定位（下面的写法在任何 cwd 下都成立）：
 
 ```bash
-python scripts/run.py --case /input --out /app/output
+SKILL_DIR=$(dirname "$(find / -name SKILL.md -path '*weekly-skill*' 2>/dev/null | head -1)")
+python "$SKILL_DIR/scripts/run.py" --case /input/case.json --out /app/output
 ```
+
+也可以直接指向目录：`--case /input`。输入与输出都可以用相对路径（相对当前目录解析），只有
+**脚本本身应当用绝对路径**，或先 `cd` 到 Skill 根目录再执行。
 
 只用 Python 标准库，无需 `pip install`，无需联网，无随机性（bootstrap 种子固定为 0）。
+若 `run.py` 以 `exit 2` 结束，看 `/app/work/run_error.json` 与 `--out` 目录下的 `result.json`
+（`status: failed` 并带 traceback）判断是输入问题还是代码问题。
 
 退出码：
 
